@@ -35,6 +35,9 @@ namespace MWRender
     namespace
     {
         constexpr float sNothing = std::numeric_limits<float>::infinity();
+        constexpr float sMaxAngle = 0.6f;
+        // Places of the body count as almost touching the item within this distance, in cells
+        constexpr float sSoftness = 0.5f;
 
         // So that a creature doesn't take its own shield for a part of the body
         class ItemTransform : public vsg::Inherit<Anim::Transform, ItemTransform>
@@ -515,6 +518,8 @@ namespace MWRender
         item.mMoved = false;
         item.mAngle = 0.f;
         item.mShift = 0.f;
+        item.mRestAngle = 0.f;
+        item.mBalance = 0.f;
         const Bone* bone = mSkeleton.find(item.bone);
         if (!bone || item.transform->children.empty())
             return;
@@ -643,6 +648,16 @@ namespace MWRender
             for (int column = 0; column < item.mColumns; ++column)
                 slant(column, row, -1, 0);
         }
+        // The end of the grid is far away from the body, so nothing jumps when a point gets there
+        for (int row = 0; row < item.mRows; ++row)
+        {
+            for (int column = 0; column < item.mColumns; ++column)
+            {
+                const int x = std::max({ 0, margin - 1 - column, column - (item.mColumns - margin) });
+                const int y = std::max({ 0, margin - 1 - row, row - (item.mRows - margin) });
+                at(column, row) += 2.f * mUnit * (x * x + y * y);
+            }
+        }
 
         std::vector<int> joints(mSkeleton.bones.size(), -1);
         auto addJoint = [&](auto& self, int index) -> int {
@@ -724,6 +739,18 @@ namespace MWRender
             if (a >= 0 && b >= 0)
                 item.mMiddles.emplace_back(a, b);
         }
+
+        // Lean the item on the body, a few times because the rows move as well
+        for (Item::Joint& joint : item.mJoints)
+            joint.matrix = boneMatrix(joint.node);
+        for (int pass = 0; pass < 3; ++pass)
+        {
+            item.computeGaps(matrix);
+            item.mAngle = item.findAngle();
+        }
+        item.computeGaps(matrix);
+        item.mRestAngle = item.mAngle;
+        item.mBalance = item.contactPosition(item.mAngle);
     }
 
     // Moves the points of the body into the space of the leaned item and gets the distance between them
@@ -747,7 +774,8 @@ namespace MWRender
             mPoints[i] = point;
         }
 
-        mContacts.assign(mRows / 2 + 1, { 0.f, sNothing });
+        mGaps.clear();
+        mContacts.assign(mRows / 2 + 1, { 0.f, sNothing, 0.f });
         auto check = [this](const vsg::vec3& p) {
             if (!(p.x >= 0.f && p.y >= 0.f && p.x < mColumns - 1 && p.y < mRows - 1))
                 return;
@@ -756,26 +784,39 @@ namespace MWRender
             const float* back = &mBack[row * mColumns + column];
             const float gap = (back[0] * (1.f - x) + back[1] * x) * (1.f - y)
                 + (back[mColumns] * (1.f - x) + back[mColumns + 1] * x) * y - p.z;
+            mGaps.emplace_back(p.y, gap);
             Contact& contact = mContacts[row / 2];
-            if (gap < contact.gap)
-                contact = { mBottom + p.y * mCell, gap };
+            contact.gap = std::min(contact.gap, gap);
         };
         for (const vsg::vec3& point : mPoints)
             check(point);
         for (const auto& [a, b] : mMiddles)
             check((mPoints[a] + mPoints[b]) * 0.5f);
+        // Every point has a weight, so nothing jumps when one of them gets into the next row
+        for (const auto& [y, gap] : mGaps)
+        {
+            Contact& contact = mContacts[static_cast<int>(y) / 2];
+            const float distance = (gap - contact.gap) / (sSoftness * mCell);
+            if (distance > 8.f)
+                continue;
+            const float weight = std::exp(-distance);
+            contact.weight += weight;
+            contact.position += weight * y;
+        }
         mContacts.erase(std::remove_if(mContacts.begin(), mContacts.end(),
                             [](const Contact& contact) { return contact.gap == sNothing; }),
             mContacts.end());
+        for (Contact& contact : mContacts)
+            contact.position = mBottom + contact.position / contact.weight * mCell;
     }
 
     // The item rests on two places of the body. Finds the way to lean it that leaves the smallest gap on average.
     float BodyFit::Item::findAngle() const
     {
-        constexpr float maxAngle = 0.6f, farCells = 6.f, stiffness = 8.f;
+        constexpr float farCells = 6.f, stiffness = 8.f;
         float best = mAngle, bestCost = sNothing;
         auto check = [&](float angle) {
-            angle = std::clamp(angle, -maxAngle, maxAngle);
+            angle = std::clamp(angle, -sMaxAngle, sMaxAngle);
             const float slope = std::tan(angle - mAngle);
             float least = sNothing;
             for (const Contact& contact : mContacts)
@@ -805,6 +846,47 @@ namespace MWRender
         return best;
     }
 
+    // The place where the item touches the body when it leans like this. It is the average of all places that are close
+    // enough and changes smoothly.
+    float BodyFit::Item::contactPosition(float angle) const
+    {
+        const float slope = std::tan(angle - mAngle);
+        float least = sNothing;
+        for (const Contact& contact : mContacts)
+            least = std::min(least, contact.gap - contact.position * slope);
+        float sum = 0.f, positions = 0.f;
+        for (const Contact& contact : mContacts)
+        {
+            const float distance = (contact.gap - contact.position * slope - least) / (sSoftness * mCell);
+            if (distance > 8.f)
+                continue;
+            const float weight = contact.weight * std::exp(-distance);
+            sum += weight;
+            positions += weight * contact.position;
+        }
+        return sum > 0.f ? positions / sum : 0.f;
+    }
+
+    // While the body moves, the item keeps the balance that it has in the pose of the file. findAngle() can't do this:
+    // two angles may be equally good, and the item would tremble between them. Here only one angle fits, because the
+    // contact moves up when the upper end of the item leans to the body.
+    float BodyFit::Item::followAngle() const
+    {
+        constexpr float stiffness = 16.f;
+        if (mContacts.empty())
+            return mRestAngle;
+        float low = -sMaxAngle, high = sMaxAngle;
+        for (int i = 0; i < 10; ++i)
+        {
+            const float angle = 0.5f * (low + high);
+            if (contactPosition(angle) + stiffness * mCell * (angle - mRestAngle) > mBalance)
+                high = angle;
+            else
+                low = angle;
+        }
+        return 0.5f * (low + high);
+    }
+
     void BodyFit::update(Item& item, float dt)
     {
         Anim::Transform& transform = *item.transform;
@@ -826,7 +908,7 @@ namespace MWRender
         for (int pass = 0; pass < (soft ? 1 : 3); ++pass)
         {
             item.computeGaps(matrix);
-            turned = (item.findAngle() - item.mAngle) * (soft ? 1.f - std::exp(-25.f * dt) : 1.f);
+            turned = (item.followAngle() - item.mAngle) * (soft ? 1.f - std::exp(-12.f * dt) : 1.f);
             item.mAngle += turned;
         }
         float gap = sNothing;

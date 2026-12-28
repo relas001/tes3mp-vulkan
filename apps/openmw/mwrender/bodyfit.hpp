@@ -59,9 +59,12 @@ namespace MWRender
             {
                 float position; // above the center of the item
                 float gap;
+                float weight; // more than 1 if other points are almost as close
             };
             void computeGaps(const vsg::mat4& matrix);
             float findAngle() const;
+            float followAngle() const;
+            float contactPosition(float angle) const;
 
             std::vector<Joint> mJoints;
             int mBone = 0;
@@ -83,8 +86,14 @@ namespace MWRender
             float mLeft = 0.f;
             float mBottom = 0.f;
             float mCell = 1.f;
+            // Row of the item and distance to it, for every point that is behind the item
+            std::vector<std::pair<float, float>> mGaps;
             // Where the body is next to the item, from the bottom to the top
             std::vector<Contact> mContacts;
+
+            // In the pose of the file: the angle and the place where the item rests on the body with it
+            float mRestAngle = 0.f;
+            float mBalance = 0.f;
 
             float mAngle = 0.f;
             float mShift = 0.f;
