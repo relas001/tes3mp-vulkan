@@ -796,8 +796,10 @@ void ObjectList::rotateObjects(MWWorld::CellStore* cellStore)
             LOG_APPEND(TimedLog::LOG_VERBOSE, "-- Found %s %i-%i", ptrFound.getCellRef().getRefId().c_str(),
                                ptrFound.getCellRef().getRefNum(), ptrFound.getCellRef().getMpNum());
 
+            // In the default order, like the released 0.8.1. Players have furnished their houses with it, anything
+            // that is turned on several axes would look different with another one.
             MWBase::Environment::get().getWorld()->rotateObject(ptrFound,
-                                                                baseObject.position.rot[0], baseObject.position.rot[1], baseObject.position.rot[2], MWBase::RotationFlag_none);
+                                                                baseObject.position.rot[0], baseObject.position.rot[1], baseObject.position.rot[2]);
         }
     }
 }

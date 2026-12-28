@@ -72,7 +72,8 @@ namespace mwmp
 
     void GUIChat::acceptCommand(MyGUI::EditBox *_sender)
     {
-        const std::string &cm = mCommandLine->getOnlyText();
+        // As in the released 0.8.1, so that a # is just a character and doesn't start a color for the other players
+        const std::string &cm = MyGUI::TextIterator::toTagsString(mCommandLine->getCaption());
 
         // If they enter nothing, then it should be canceled.
         // Otherwise, there's no way of closing without having text.
