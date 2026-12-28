@@ -55,7 +55,7 @@ float mipLevel(const sampler2D map, const vec2 uv)
     return 0.5 * log2(max(dot(dx, dx), dot(dy, dy)));
 }
 
-// Smaller mip levels have less alpha, which makes distant leaves disappear. From OpenMW 0.48.
+// Smaller mip levels have less alpha, which makes distant leaves disappear. The same as in OpenMW 0.47.
 //constexpr bool adjustCoverage;
 float coveragePreservingAlphaScale(const float level)
 {
