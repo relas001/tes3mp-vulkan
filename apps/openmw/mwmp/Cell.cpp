@@ -89,6 +89,7 @@ void Cell::updateLocal(bool forceUpdate)
                     cellController->removeLocalActorRecord(mapIndex);
                     delete actor;
                     localActors.erase(it++);
+                    continue;
                 }
                 else
                 {
@@ -570,9 +571,15 @@ void Cell::uninitializeDedicatedActors(ActorList& actorList)
     for (const auto &baseActor : actorList.baseActors)
     {
         std::string mapIndex = Main::get().getCellController()->generateMapIndex(baseActor);
+        const auto actor = dedicatedActors.find(mapIndex);
+
+        // The packet can contain actors that do not exist on this client
+        if (actor == dedicatedActors.end())
+            continue;
+
         Main::get().getCellController()->removeDedicatedActorRecord(mapIndex);
-        delete dedicatedActors.at(mapIndex);
-        dedicatedActors.erase(mapIndex);
+        delete actor->second;
+        dedicatedActors.erase(actor);
     }
 }
 

@@ -382,14 +382,18 @@ void ObjectList::activateObjects(MWWorld::CellStore* cellStore)
             if (baseObject.activatingActor.isPlayer)
             {
                 activatingActorPtr = MechanicsHelper::getPlayerPtr(baseObject.activatingActor);
-                LOG_APPEND(TimedLog::LOG_VERBOSE, "-- Object has been activated by player %s",
-                    activatingActorPtr.getClass().getName(activatingActorPtr).c_str());
+
+                if (activatingActorPtr)
+                    LOG_APPEND(TimedLog::LOG_VERBOSE, "-- Object has been activated by player %s",
+                        activatingActorPtr.getClass().getName(activatingActorPtr).c_str());
             }
             else
             {
                 activatingActorPtr = cellStore->searchExact(baseObject.activatingActor.refNum, baseObject.activatingActor.mpNum, baseObject.activatingActor.refId);
-                LOG_APPEND(TimedLog::LOG_VERBOSE, "-- Object has been activated by actor %s %i-%i", activatingActorPtr.getCellRef().getRefId().c_str(),
-                    activatingActorPtr.getCellRef().getRefNum().mIndex, activatingActorPtr.getCellRef().getMpNum());
+
+                if (activatingActorPtr)
+                    LOG_APPEND(TimedLog::LOG_VERBOSE, "-- Object has been activated by actor %s %i-%i", activatingActorPtr.getCellRef().getRefId().c_str(),
+                        activatingActorPtr.getCellRef().getRefNum().mIndex, activatingActorPtr.getCellRef().getMpNum());
             }
 
             if (activatingActorPtr)
@@ -752,7 +756,10 @@ void ObjectList::moveObjects(MWWorld::CellStore* cellStore)
 
 void ObjectList::restockObjects(MWWorld::CellStore* cellStore)
 {
-    for (const auto &baseObject : baseObjects)
+    // Every answer below is written into baseObjects, so go through a copy
+    const std::vector<BaseObject> restockedObjects = baseObjects;
+
+    for (const auto &baseObject : restockedObjects)
     {
         LOG_APPEND(TimedLog::LOG_VERBOSE, "- cellRef: %s %i-%i", baseObject.refId.c_str(), baseObject.refNum, baseObject.mpNum);
 

@@ -249,8 +249,9 @@ void DedicatedActor::setAi()
         {
             targetPtr = MechanicsHelper::getPlayerPtr(aiTarget);
 
-            LOG_APPEND(TimedLog::LOG_VERBOSE, "-- Has player target %s",
-                targetPtr.getClass().getName(targetPtr).c_str());
+            if (targetPtr)
+                LOG_APPEND(TimedLog::LOG_VERBOSE, "-- Has player target %s",
+                    targetPtr.getClass().getName(targetPtr).c_str());
         }
         else
         {

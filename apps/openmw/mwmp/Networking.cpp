@@ -445,7 +445,7 @@ void Networking::receiveMessage(RakNet::Packet *packet)
     }
     else if (objectPacketController.ContainsPacket(packet->data[0]))
     {
-        if (!ObjectProcessor::Process(*packet, objectList))
+        if (!ObjectProcessor::Process(*packet, receivedObjectList))
             LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "Unhandled ObjectPacket with identifier %i has arrived", packet->data[0]);
     }
     else if (worldstatePacketController.ContainsPacket(packet->data[0]))

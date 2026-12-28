@@ -878,8 +878,14 @@ namespace MWWorld
         {
             CellStore* cellStore = *iter;
 
-            for (auto &mergedRef : cellStore->getMergedRefs())
+            // Placing an object fills this list again, so go through it by index
+            std::vector<LiveCellRefBase*>& mergedRefs = cellStore->getMergedRefs();
+            const std::size_t numRefs = mergedRefs.size();
+
+            for (std::size_t i = 0; i < numRefs && i < mergedRefs.size(); ++i)
             {
+                LiveCellRefBase* mergedRef = mergedRefs[i];
+
                 if (Misc::StringUtils::ciEqual(refId, mergedRef->mRef.getRefId()))
                 {
                     MWWorld::Ptr ptr(mergedRef, cellStore);

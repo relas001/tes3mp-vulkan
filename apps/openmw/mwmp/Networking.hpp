@@ -65,6 +65,8 @@ namespace mwmp
 
         ActorList actorList;
         ObjectList objectList;
+        // Handling a received packet can run scripts that fill and send objectList, so it needs a list of its own
+        ObjectList receivedObjectList;
         Worldstate worldstate;
 
         void receiveMessage(RakNet::Packet *packet);
