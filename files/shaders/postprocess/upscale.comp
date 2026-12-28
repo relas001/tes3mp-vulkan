@@ -1,0 +1,149 @@
+#pragma import_defines (HDR)
+
+// Enlarges the image of the world to the size of the window, see 'render scale' in the settings.
+//
+// This is the edge adaptive upsampling of AMD FidelityFX Super Resolution 1.0:
+//
+// Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D source;
+#ifdef HDR
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D target;
+#else
+layout(set = 0, binding = 1, rgba8) uniform writeonly image2D target;
+#endif
+
+// Four neighbouring pixels in the order of textureGather
+struct Pixels
+{
+    vec4 r;
+    vec4 g;
+    vec4 b;
+    vec4 luma;
+};
+
+Pixels gatherPixels(vec2 uv)
+{
+    Pixels p;
+    p.r = textureGather(source, uv, 0);
+    p.g = textureGather(source, uv, 1);
+    p.b = textureGather(source, uv, 2);
+    p.luma = p.b * 0.5 + (p.r * 0.5 + p.g);
+    return p;
+}
+
+//   a
+// b c d
+//   e
+void addEdge(inout vec2 dir, inout float len, float weight, float a, float b, float c, float d, float e)
+{
+    float dirX = d - b;
+    float lenX = clamp(abs(dirX) / max(max(abs(d - c), abs(c - b)), 1e-5), 0.0, 1.0);
+    float dirY = e - a;
+    float lenY = clamp(abs(dirY) / max(max(abs(e - c), abs(c - a)), 1e-5), 0.0, 1.0);
+    dir += vec2(dirX, dirY) * weight;
+    len += (lenX * lenX + lenY * lenY) * weight;
+}
+
+vec2 gDir;
+vec2 gLen;
+float gLobe;
+float gClip;
+vec3 gColor = vec3(0.0);
+float gWeight = 0.0;
+
+void addTap(vec2 offset, float r, float g, float b)
+{
+    vec2 v = vec2(dot(offset, gDir), dot(offset, vec2(-gDir.y, gDir.x))) * gLen;
+    float d2 = min(dot(v, v), gClip);
+    // Close to a Lanczos filter, but without sine and square root
+    float base = 0.4 * d2 - 1.0;
+    float window = gLobe * d2 - 1.0;
+    base *= base;
+    window *= window;
+    float w = (1.5625 * base - 0.5625) * window;
+    gColor += vec3(r, g, b) * w;
+    gWeight += w;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(target);
+    if (pixel.x >= size.x || pixel.y >= size.y)
+        return;
+
+    //    b c
+    //  e f g h
+    //  i j k l
+    //    n o
+    vec2 texel = 1.0 / vec2(textureSize(source, 0));
+    vec2 position = (vec2(pixel) + 0.5) / (vec2(size) * texel) - 0.5;
+    vec2 f = floor(position);
+    vec2 p = position - f;
+    vec2 uv = (f + vec2(1.0, -1.0)) * texel;
+    Pixels bc = gatherPixels(uv); // b = x, c = y
+    Pixels ijfe = gatherPixels(uv + vec2(-1.0, 2.0) * texel);
+    Pixels klhg = gatherPixels(uv + vec2(1.0, 2.0) * texel);
+    Pixels no = gatherPixels(uv + vec2(0.0, 4.0) * texel); // o = z, n = w
+
+    // Direction and strength of the edge
+    vec2 dir = vec2(0.0);
+    float len = 0.0;
+    addEdge(dir, len, (1.0 - p.x) * (1.0 - p.y), bc.luma.x, ijfe.luma.w, ijfe.luma.z, klhg.luma.w, ijfe.luma.y);
+    addEdge(dir, len, p.x * (1.0 - p.y), bc.luma.y, ijfe.luma.z, klhg.luma.w, klhg.luma.z, klhg.luma.x);
+    addEdge(dir, len, (1.0 - p.x) * p.y, ijfe.luma.z, ijfe.luma.x, ijfe.luma.y, klhg.luma.x, no.luma.w);
+    addEdge(dir, len, p.x * p.y, klhg.luma.w, ijfe.luma.y, klhg.luma.x, klhg.luma.y, no.luma.z);
+
+    float dir2 = dot(dir, dir);
+    gDir = dir2 < 1.0 / 32768.0 ? vec2(1.0, 0.0) : dir * inversesqrt(dir2);
+    len *= 0.5;
+    len *= len;
+    // Along an edge the filter gets longer and narrower
+    float stretch = 1.0 / max(abs(gDir.x), abs(gDir.y));
+    gLen = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    gLobe = 0.5 - 0.29 * len;
+    gClip = 1.0 / gLobe;
+
+    addTap(vec2(0.0, -1.0) - p, bc.r.x, bc.g.x, bc.b.x);
+    addTap(vec2(1.0, -1.0) - p, bc.r.y, bc.g.y, bc.b.y);
+    addTap(vec2(-1.0, 1.0) - p, ijfe.r.x, ijfe.g.x, ijfe.b.x);
+    addTap(vec2(0.0, 1.0) - p, ijfe.r.y, ijfe.g.y, ijfe.b.y);
+    addTap(vec2(0.0, 0.0) - p, ijfe.r.z, ijfe.g.z, ijfe.b.z);
+    addTap(vec2(-1.0, 0.0) - p, ijfe.r.w, ijfe.g.w, ijfe.b.w);
+    addTap(vec2(1.0, 1.0) - p, klhg.r.x, klhg.g.x, klhg.b.x);
+    addTap(vec2(2.0, 1.0) - p, klhg.r.y, klhg.g.y, klhg.b.y);
+    addTap(vec2(2.0, 0.0) - p, klhg.r.z, klhg.g.z, klhg.b.z);
+    addTap(vec2(1.0, 0.0) - p, klhg.r.w, klhg.g.w, klhg.b.w);
+    addTap(vec2(1.0, 2.0) - p, no.r.z, no.g.z, no.b.z);
+    addTap(vec2(0.0, 2.0) - p, no.r.w, no.g.w, no.b.w);
+
+    // Not brighter or darker than the four nearest pixels, or there would be halos
+    vec3 nearF = vec3(ijfe.r.z, ijfe.g.z, ijfe.b.z);
+    vec3 nearG = vec3(klhg.r.w, klhg.g.w, klhg.b.w);
+    vec3 nearJ = vec3(ijfe.r.y, ijfe.g.y, ijfe.b.y);
+    vec3 nearK = vec3(klhg.r.x, klhg.g.x, klhg.b.x);
+    vec3 color = clamp(gColor / gWeight, min(min(nearF, nearG), min(nearJ, nearK)),
+        max(max(nearF, nearG), max(nearJ, nearK)));
+    imageStore(target, pixel, vec4(color, 1.0));
+}

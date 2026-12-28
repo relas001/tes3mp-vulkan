@@ -1,0 +1,21 @@
+diff --git a/src/dds/dds.cpp b/src/dds/dds.cpp
+--- a/src/dds/dds.cpp
++++ b/src/dds/dds.cpp
+@@ -66,7 +66,7 @@ namespace
+         {tinyddsloader::DDSFile::DXGIFormat::R16G16B16A16_Float, VK_FORMAT_R16G16B16A16_SFLOAT},
+         {tinyddsloader::DDSFile::DXGIFormat::R32G32B32A32_Float, VK_FORMAT_R32G32B32A32_SFLOAT}};
+ 
+-    std::pair<uint8_t*, vsg::ref_ptr<vsg::MipmapLayout>> allocateAndCopyToContiguousBlock(tinyddsloader::DDSFile& ddsFile, const vsg::Data::Properties& layout)
++    std::pair<uint8_t*, vsg::ref_ptr<vsg::MipmapLayout>> allocateAndCopyToContiguousBlock(tinyddsloader::DDSFile& ddsFile, vsg::Data::Properties& layout)
+     {
+         const auto numMipMaps = layout.mipLevels;
+         const auto numArrays = ddsFile.GetArraySize();
+@@ -84,6 +84,8 @@ namespace
+         if (totalSize == 0) return {nullptr, nullptr};
+ 
+         auto raw = new uint8_t[totalSize];
++        // allocated with new[], so it has to be deleted with delete[]
++        layout.allocatorType = vsg::ALLOCATOR_TYPE_NEW_DELETE;
+ 
+         auto mipmapLayout = vsg::MipmapLayout::create(numMipMaps);
+         auto mipmapItr = mipmapLayout->begin();

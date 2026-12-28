@@ -1,0 +1,102 @@
+#version 450
+
+// Writes how far each pixel moved since the last frame, for effects like TAA. In pixels and without the jitter.
+// Everything that doesn't move itself only depends on the camera.
+// Pixels inside the bounds of a moving object use its transform of the last frame, or the one of its nearest part
+// (bones, weapons). The first person hands don't count, they move with the camera.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D depthTexture; // reversed: 1 = near, 0 = far
+layout(set = 0, binding = 1, rg32f) uniform writeonly image2D motionImage;
+layout(set = 0, binding = 2) uniform Params
+{
+    // From the screen in this frame to the screen in the last one
+    mat4 reproject;
+    vec4 jitterSize; // xy = jitter in NDC, zw = size of the image
+} params;
+
+// The first element has the number of objects. The layout of the others is in PostProcessor::mMotionObjects.
+const int MAX_OBJECTS = 64;
+const int OBJECT_SIZE = 12;
+layout(set = 0, binding = 3) uniform Objects
+{
+    vec4 data[1 + MAX_OBJECTS * OBJECT_SIZE];
+} objects;
+
+// see PostProcessor::mMotionParts
+const int PART_SIZE = 9;
+layout(std430, set = 0, binding = 4) readonly buffer Parts
+{
+    vec4 parts[];
+};
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    vec2 size = params.jitterSize.zw;
+    if (pixel.x >= int(size.x) || pixel.y >= int(size.y))
+        return;
+
+    float depth = texelFetch(depthTexture, pixel, 0).r;
+    vec2 motion = vec2(0.0);
+    if (depth < 0.99)
+    {
+        vec2 ndc = (vec2(pixel) + 0.5) / size * 2.0 - 1.0;
+        vec4 point = vec4(ndc, depth, 1.0);
+        vec4 previous = params.reproject * point;
+
+        vec2 center = vec2(pixel) + 0.5;
+        int count = min(int(objects.data[0].x), MAX_OBJECTS);
+        for (int i = 0; i < count; ++i)
+        {
+            int base = 1 + i * OBJECT_SIZE;
+            vec4 rect = objects.data[base + 10]; // bounds on the screen
+            if (center.x < rect.x || center.y < rect.y || center.x > rect.z || center.y > rect.w)
+                continue;
+            mat4 toLocal = mat4(objects.data[base], objects.data[base + 1], objects.data[base + 2], objects.data[base + 3]);
+            vec4 local = toLocal * point;
+            if (local.w <= 0.0)
+                continue;
+            vec3 p = local.xyz / local.w;
+            if (any(lessThan(p, objects.data[base + 8].xyz)) || any(greaterThan(p, objects.data[base + 9].xyz)))
+                continue;
+            mat4 objectReproject
+                = mat4(objects.data[base + 4], objects.data[base + 5], objects.data[base + 6], objects.data[base + 7]);
+            previous = objectReproject * point;
+
+            // take the nearest part, relative to its radius
+            ivec2 range = ivec2(objects.data[base + 11].xy);
+            float best = 1.0;
+            int bestPart = -1;
+            for (int part = range.x; part < range.x + range.y; ++part)
+            {
+                int partBase = part * PART_SIZE;
+                mat4 partToLocal = mat4(parts[partBase], parts[partBase + 1], parts[partBase + 2], parts[partBase + 3]);
+                vec4 partLocal = partToLocal * point;
+                if (partLocal.w <= 0.0)
+                    continue;
+                vec4 sphere = parts[partBase + 8];
+                if (sphere.w <= 0.0)
+                    continue;
+                float distance = length(partLocal.xyz / partLocal.w - sphere.xyz) / sphere.w;
+                if (distance < best)
+                {
+                    best = distance;
+                    bestPart = partBase;
+                }
+            }
+            if (bestPart >= 0)
+            {
+                mat4 partReproject = mat4(
+                    parts[bestPart + 4], parts[bestPart + 5], parts[bestPart + 6], parts[bestPart + 7]);
+                previous = partReproject * point;
+            }
+            break;
+        }
+
+        if (previous.w > 0.0)
+            motion = (previous.xy / previous.w - (ndc - params.jitterSize.xy)) * 0.5 * size;
+    }
+    imageStore(motionImage, pixel, vec4(motion, 0.0, 0.0));
+}

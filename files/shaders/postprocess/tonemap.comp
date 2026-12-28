@@ -1,0 +1,17 @@
+// Tonemapping before the image is scaled or sharpened. Both read every pixel several times, here it's calculated once.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "postprocess/tonemap.glsl"
+
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D target;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(target);
+    if (pixel.x >= size.x || pixel.y >= size.y)
+        return;
+    setUpColor((vec2(pixel) + 0.5) / vec2(size));
+    imageStore(target, pixel, vec4(mapColor(texelFetch(scene, pixel, 0).rgb), 1.0));
+}

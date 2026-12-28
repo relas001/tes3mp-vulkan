@@ -1,0 +1,160 @@
+diff --git a/MyGUIEngine/include/MyGUI_LayerNode.h b/MyGUIEngine/include/MyGUI_LayerNode.h
+index df098c0..eb2daa7 100644
+--- a/MyGUIEngine/include/MyGUI_LayerNode.h
++++ b/MyGUIEngine/include/MyGUI_LayerNode.h
+@@ -86,6 +86,8 @@ namespace MyGUI
+ 		// root widgets list
+ 		// overlapping layers have only one item here
+ 		VectorLayerItem mLayerItems;
++		// the same items as widgets, null for other kinds
++		std::vector<const Widget*> mLayerWidgets;
+ 
+ 		VectorILayerNode mChildItems;
+ 
+diff --git a/MyGUIEngine/include/MyGUI_UString.h b/MyGUIEngine/include/MyGUI_UString.h
+index 11d9679..d57d43c 100644
+--- a/MyGUIEngine/include/MyGUI_UString.h
++++ b/MyGUIEngine/include/MyGUI_UString.h
+@@ -32,7 +32,11 @@
+ #include "MyGUI_Types.h"
+ 
+ // these are explained later
++#include <algorithm>
++#include <cwchar>
++#include <ios>
+ #include <iterator>
++#include <limits>
+ #include <string>
+ #include <string_view>
+ #include <stdexcept>
+@@ -40,6 +44,61 @@
+ namespace MyGUI
+ {
+ 
++	//! The standard only has std::char_traits for its own character types, so libc++ has none for uint16 and uint32
++	template<typename T>
++	struct CodeTraits
++	{
++		using char_type = T;
++		using int_type = uint32;
++		using off_type = std::streamoff;
++		using pos_type = std::streampos;
++		using state_type = std::mbstate_t;
++
++		static constexpr void assign(T& to, const T& from) noexcept { to = from; }
++		static constexpr T* assign(T* to, size_t count, T value) { std::fill_n(to, count, value); return to; }
++		static constexpr bool eq(T a, T b) noexcept { return a == b; }
++		static constexpr bool lt(T a, T b) noexcept { return a < b; }
++		static constexpr int compare(const T* a, const T* b, size_t count)
++		{
++			for (; count != 0; --count, ++a, ++b)
++			{
++				if (*a != *b)
++					return *a < *b ? -1 : 1;
++			}
++			return 0;
++		}
++		static constexpr size_t length(const T* text)
++		{
++			size_t result = 0;
++			while (text[result] != 0)
++				++result;
++			return result;
++		}
++		static constexpr const T* find(const T* text, size_t count, const T& value)
++		{
++			for (; count != 0; --count, ++text)
++			{
++				if (*text == value)
++					return text;
++			}
++			return nullptr;
++		}
++		static constexpr T* move(T* to, const T* from, size_t count)
++		{
++			if (to < from)
++				std::copy_n(from, count, to);
++			else if (to != from)
++				std::copy_backward(from, from + count, to + count);
++			return to;
++		}
++		static constexpr T* copy(T* to, const T* from, size_t count) { std::copy_n(from, count, to); return to; }
++		static constexpr T to_char_type(int_type value) noexcept { return static_cast<T>(value); }
++		static constexpr int_type to_int_type(T value) noexcept { return value; }
++		static constexpr bool eq_int_type(int_type a, int_type b) noexcept { return a == b; }
++		static constexpr int_type eof() noexcept { return static_cast<int_type>(-1); }
++		static constexpr int_type not_eof(int_type value) noexcept { return value == eof() ? 0 : value; }
++	};
++
+ 	/* READ THIS NOTICE BEFORE USING IN YOUR OWN APPLICATIONS
+ 	=NOTICE=
+ 	This class is not a complete Unicode solution. It purposefully does not
+@@ -171,10 +230,10 @@ namespace MyGUI
+ 		//! value type typedef for use in iterators
+ 		using value_type = code_point;
+ 
+-		using dstring = std::basic_string<code_point>; // data string
++		using dstring = std::basic_string<code_point, CodeTraits<code_point>>; // data string
+ 
+ 		//! string type used for returning UTF-32 formatted data
+-		using utf32string = std::basic_string<unicode_char>;
++		using utf32string = std::basic_string<unicode_char, CodeTraits<unicode_char>>;
+ 
+ 		//! This exception is used when invalid data streams are encountered
+ 		class MYGUI_EXPORT invalid_data : public std::runtime_error
+diff --git a/MyGUIEngine/src/MyGUI_LayerNode.cpp b/MyGUIEngine/src/MyGUI_LayerNode.cpp
+index 24b854e..e962c56 100644
+--- a/MyGUIEngine/src/MyGUI_LayerNode.cpp
++++ b/MyGUIEngine/src/MyGUI_LayerNode.cpp
+@@ -10,6 +10,24 @@
+ #include "MyGUI_ITexture.h"
+ #include "MyGUI_ISubWidget.h"
+ #include "MyGUI_ISubWidgetText.h"
++#include "MyGUI_Widget.h"
++
++namespace
++{
++	// Hidden windows stay attached to their layer. Without this check all their widgets would be processed in every
++	// frame.
++	bool hasVisibleItems(const std::vector<const MyGUI::Widget*>& widgets)
++	{
++		if (widgets.empty())
++			return true;
++		for (const MyGUI::Widget* widget : widgets)
++		{
++			if (widget == nullptr || widget->getInheritedVisible())
++				return true;
++		}
++		return false;
++	}
++}
+ 
+ namespace MyGUI
+ {
+@@ -89,6 +107,10 @@ namespace MyGUI
+ 			mOutOfDateCompression = false;
+ 		}
+ 
++		// Only now, or a hidden window that keeps changing would get more and more empty buffers
++		if (!hasVisibleItems(mLayerWidgets))
++			return;
++
+ 		// сначала отрисовываем свое
+ 		for (auto& firstRenderItem : mFirstRenderItems)
+ 			firstRenderItem->renderToTarget(_target, _update);
+@@ -219,6 +241,7 @@ namespace MyGUI
+ 	void LayerNode::attachLayerItem(ILayerItem* _item)
+ 	{
+ 		mLayerItems.push_back(_item);
++		mLayerWidgets.push_back(dynamic_cast<const Widget*>(_item));
+ 		_item->attachItemToNode(mLayer, this);
+ 
+ 		mOutOfDate = true;
+@@ -230,6 +253,7 @@ namespace MyGUI
+ 		{
+ 			if ((*iter) == _item)
+ 			{
++				mLayerWidgets.erase(mLayerWidgets.begin() + (iter - mLayerItems.begin()));
+ 				mLayerItems.erase(iter);
+ 
+ 				mOutOfDate = true;

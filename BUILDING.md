@@ -1,0 +1,83 @@
+Building
+========
+
+Linux
+-----
+
+You need a compiler with C++20, CMake, Ninja and these libraries: Boost, FFmpeg 5.1 or newer, OpenAL, OpenSceneGraph 3.6, SDL2, LZ4, FreeType, LuaJIT, glslang, SPIRV-Tools and the Vulkan headers and loader, 1.3.280 or newer. OpenSceneGraph is still needed for collision shapes and some calculations, but it doesn't draw anything.
+
+In Arch Linux:
+
+    sudo pacman -S --needed base-devel git cmake ninja boost ffmpeg openal openscenegraph sdl2-compat lz4 freetype2 luajit glslang spirv-tools vulkan-headers vulkan-icd-loader
+
+1. Build the other libraries. The script downloads MyGUI, VulkanSceneGraph, vsgXchange, Bullet and CrabNet into the folder `deps` and builds them there. Nothing is installed in the system.
+
+       vsg-port/build-deps.sh
+
+2. Configure and build the client:
+
+       vsg-port/configure.sh
+       cmake --build build --target tes3mp
+
+3. Start it:
+
+       build/tes3mp
+
+The folder `build` also contains the resources, so the client works right from there. The path of MyGUI is saved in the program, so don't move `deps`.
+
+`cmake --build build --target tes3mp-server` builds the server.
+
+The launcher, the installation wizard and the server list are turned off in `configure.sh`, because they need Qt 5 and the wizard also needs unshield (`qt5-base` and `unshield` in Arch Linux). To build them too:
+
+    vsg-port/configure.sh -DBUILD_LAUNCHER=ON -DBUILD_WIZARD=ON -DBUILD_MWINIIMPORTER=ON -DBUILD_BROWSER=ON
+    cmake --build build
+
+Then start `build/openmw-launcher`. The editor and the small tools of OpenMW are turned off too and haven't been tested with this version.
+
+Why these libraries aren't taken from the system
+------------------------------------------------
+
+* VulkanSceneGraph: `vsg-port/patches/vsg-1.1.16.patch` fixes some problems with several threads and with minimized windows, makes the upload of data faster and safe while the last frame is still being drawn, goes on with the memory of the computer when the graphics card has none left, stores compiled shaders on the disk and adds what the low latency mode needs.
+* vsgXchange: `vsg-port/patches/vsgxchange-1.1.14.patch` fixes a memory leak with DDS textures. It's also built without OpenEXR, Assimp and curl, the client doesn't need them.
+* MyGUI: with `vsg-port/patches/mygui-3.4.3.patch` hidden windows don't take any time. The patch also makes it work with the standard library of Clang, which the Windows version uses.
+* Bullet: OpenMW needs the version with double precision, most distributions only have single precision.
+* CrabNet: the network library of TES3MP, there are no packages for it.
+
+Version check of the servers
+----------------------------
+
+A server compares the second line of `resources/version`, the hash of a commit, with its own. The packets are the same as in TES3MP 0.8.1, so CMake writes the hash of that release there. If you change the packets, change the hash in `CMakeLists.txt` too.
+
+Windows
+-------
+
+The Windows version is built in Linux with Clang. Most libraries come from [MSYS2](https://www.msys2.org) as compiled packages, the others are built from the same sources as in Linux. Nobody has tried to build it in Windows itself yet, and Visual Studio isn't supported.
+
+You need the packages for Linux and also Clang 23, LLD, LLVM, the code generators of Qt 5.15 and Python. In Arch Linux:
+
+    sudo pacman -S --needed clang lld llvm qt5-base python
+
+1. Download the libraries, about 160 MB. They go into the folder `deps/windows`, `vsg-port/windows/packages.txt` is the list.
+
+       vsg-port/windows/download.sh
+
+   MSYS2 deletes old packages after some time. If one is gone, put the address of the newer one and its checksum into the list.
+
+2. Build the other libraries:
+
+       vsg-port/windows/build-deps.sh
+
+3. Configure and build the client, the launcher, the installation wizard and the server list:
+
+       vsg-port/windows/configure.sh
+       cmake --build build-windows
+
+4. Put everything that the players need into an archive, `build-windows/package/tes3mp-vulkan-windows.zip`:
+
+       vsg-port/windows/pack.py
+
+The client works in Wine too, so you can try it without Windows.
+
+If the client crashes in Windows, it writes a file whose name ends with `-crash.dmp` next to the log. This shows where it happened, if the folder `build-windows/package` is still from the same build:
+
+    vsg-port/windows/read_crash.py tes3mp-client-2026-12-25-12_00_00-crash.dmp

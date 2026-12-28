@@ -1,0 +1,1982 @@
+diff --git a/include/vsg/app/TransferTask.h b/include/vsg/app/TransferTask.h
+--- a/include/vsg/app/TransferTask.h
++++ b/include/vsg/app/TransferTask.h
+@@ -68,6 +68,9 @@ namespace vsg
+ 
+         void assignTransferConsumedCompletedSemaphore(TransferMask transferMask, ref_ptr<Semaphore> semaphore);
+ 
++        /// return the semaphore assigned by the last frame if no transfer has waited for it yet.
++        ref_ptr<Semaphore> takeTransferConsumerCompletedSemaphore(TransferMask transferMask);
++
+     protected:
+         using OffsetBufferInfoMap = std::map<VkDeviceSize, ref_ptr<BufferInfo>>;
+         using BufferMap = std::map<ref_ptr<Buffer>, OffsetBufferInfoMap>;
+diff --git a/include/vsg/app/Window.h b/include/vsg/app/Window.h
+--- a/include/vsg/app/Window.h
++++ b/include/vsg/app/Window.h
+@@ -180,6 +180,8 @@ namespace vsg
+ 
+         Semaphores _availableSemaphores;
+         size_t _availableSemaphoreIndex = 0;
++
++        VkExtent2D _suboptimalExtent{0, 0}; // size for which a new swapchain was built after VK_SUBOPTIMAL_KHR
+     };
+     VSG_type_name(vsg::Window);
+ 
+diff --git a/include/vsg/core/Allocator.h b/include/vsg/core/Allocator.h
+--- a/include/vsg/core/Allocator.h
++++ b/include/vsg/core/Allocator.h
+@@ -14,6 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ 
+ #include <vsg/core/Export.h>
+ 
++#include <functional>
+ #include <map>
+ #include <memory>
+ #include <mutex>
+@@ -37,6 +38,9 @@ namespace vsg
+         ALLOCATOR_AFFINITY_LAST = ALLOCATOR_AFFINITY_PHYSICS + 1
+     };
+ 
++    /// alignment of the memory for scene graph objects: a std::function needs 16 bytes in libc++, elsewhere 8 are enough
++    constexpr size_t objectAlignment = alignof(std::function<void()>) > 8 ? alignof(std::function<void()>) : 8;
++
+     /** extensible Allocator that handles allocation and deallocation of scene graph CPU memory,*/
+     class VSG_DECLSPEC Allocator
+     {
+diff --git a/include/vsg/core/Data.h b/include/vsg/core/Data.h
+--- a/include/vsg/core/Data.h
++++ b/include/vsg/core/Data.h
+@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ #include <vsg/core/type_name.h>
+ #include <vsg/vk/vulkan.h>
+ 
++#include <cstdlib>
+ #include <cstring>
+ #include <vector>
+ 
+diff --git a/include/vsg/core/Inherit.h b/include/vsg/core/Inherit.h
+--- a/include/vsg/core/Inherit.h
++++ b/include/vsg/core/Inherit.h
+@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ </editor-fold> */
+ 
+ #include <vsg/app/RecordTraversal.h>
++#include <vsg/core/Allocator.h>
+ #include <vsg/core/ConstVisitor.h>
+ #include <vsg/core/Visitor.h>
+ #include <vsg/core/ref_ptr.h>
+@@ -34,6 +35,7 @@ namespace vsg
+         template<typename... Args>
+         static ref_ptr<Subclass> create(Args&&... args)
+         {
++            static_assert(alignof(Subclass) <= objectAlignment, "vsg::allocate() returns memory with a smaller alignment");
+             return ref_ptr<Subclass>(new Subclass(std::forward<Args>(args)...));
+         }
+ 
+diff --git a/include/vsg/core/IntrusiveAllocator.h b/include/vsg/core/IntrusiveAllocator.h
+--- a/include/vsg/core/IntrusiveAllocator.h
++++ b/include/vsg/core/IntrusiveAllocator.h
+@@ -14,6 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ 
+ #include <vsg/core/Allocator.h>
+ 
++#include <algorithm>
+ #include <list>
+ #include <string>
+ #include <vector>
+@@ -169,7 +170,9 @@ namespace vsg
+ 
+             static inline size_t computeMaxiumAllocationSize(size_t blockSize, size_t alignment)
+             {
+-                return std::min(blockSize - alignment, size_t((1 << 15) - 2) * sizeof(Element));
++                // the longest slot has (1 << 15) - elementAlignment elements, the first one is its header
++                const size_t elementAlignment = std::max(alignment / sizeof(Element), size_t(1));
++                return std::min(blockSize - alignment, (size_t(1 << 15) - elementAlignment - 1) * sizeof(Element));
+             }
+         };
+ 
+diff --git a/include/vsg/state/DescriptorSet.h b/include/vsg/state/DescriptorSet.h
+--- a/include/vsg/state/DescriptorSet.h
++++ b/include/vsg/state/DescriptorSet.h
+@@ -75,6 +75,9 @@ namespace vsg
+ 
+             static void recycle(ref_ptr<DescriptorSet::Implementation>& dsi);
+ 
++            /// a bit for each binding that the descriptors write
++            static uint64_t bindingMask(const Descriptors& descriptors);
++
+         protected:
+             ~Implementation() override;
+ 
+@@ -82,6 +85,10 @@ namespace vsg
+ 
+             ref_ptr<DescriptorPool> _descriptorPool;
+             ref_ptr<DescriptorSetLayout> _descriptorSetLayout;
++
++            // Everything that was ever written. The set still contains the images of its last user, and they may have been
++            // deleted, so the next user has to overwrite all of it.
++            uint64_t _writtenBindings = 0;
+         };
+ 
+     protected:
+diff --git a/include/vsg/vk/Context.h b/include/vsg/vk/Context.h
+--- a/include/vsg/vk/Context.h
++++ b/include/vsg/vk/Context.h
+@@ -92,7 +92,7 @@ namespace vsg
+         /// reserve resources that may be needed during compile traversal.
+         VkResult reserve(ResourceRequirements& requirements);
+ 
+-        ref_ptr<DescriptorSet::Implementation> allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout);
++        ref_ptr<DescriptorSet::Implementation> allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout, uint64_t bindings = ~uint64_t(0));
+ 
+         // used by GraphicsPipeline.cpp
+         ref_ptr<RenderPass> renderPass;
+diff --git a/include/vsg/vk/DescriptorPool.h b/include/vsg/vk/DescriptorPool.h
+--- a/include/vsg/vk/DescriptorPool.h
++++ b/include/vsg/vk/DescriptorPool.h
+@@ -31,7 +31,8 @@ namespace vsg
+         const Device* getDevice() const { return _device; }
+ 
+         /// allocate or reuse available DescriptorSet::Implementation - called automatically when compiling DescriptorSet
+-        ref_ptr<DescriptorSet::Implementation> allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout);
++        /// bindings has a bit for each binding that is going to be written
++        ref_ptr<DescriptorSet::Implementation> allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout, uint64_t bindings = ~uint64_t(0));
+ 
+         /// free DescriptorSet::Implementation for reuse - called automatically by destruction of DescriptorSet or release of its Vulkan resources.
+         void freeDescriptorSet(ref_ptr<DescriptorSet::Implementation> dsi);
+diff --git a/include/vsg/vk/DescriptorPools.h b/include/vsg/vk/DescriptorPools.h
+--- a/include/vsg/vk/DescriptorPools.h
++++ b/include/vsg/vk/DescriptorPools.h
+@@ -41,7 +41,7 @@ namespace vsg
+         void reserve(const ResourceRequirements& requirements);
+ 
+         // allocate vkDescriptorSet
+-        ref_ptr<DescriptorSet::Implementation> allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout);
++        ref_ptr<DescriptorSet::Implementation> allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout, uint64_t bindings = ~uint64_t(0));
+ 
+         /// write the internal details to stream.
+         void report(std::ostream& out, indentation indent = {}) const;
+diff --git a/include/vsg/vk/MemoryBufferPools.h b/include/vsg/vk/MemoryBufferPools.h
+--- a/include/vsg/vk/MemoryBufferPools.h
++++ b/include/vsg/vk/MemoryBufferPools.h
+@@ -39,6 +39,9 @@ namespace vsg
+         /// Ratio of 1.0 (or greater) will switch off checks for available memory and keep allocating till Vulkan memory allocations fail.
+         double allocatedMemoryLimit = 1.0;
+ 
++        /// The same ratio for textures. If it's smaller, they are the first to be placed outside of the graphics card, where they cost the least time.
++        double textureMemoryLimit = 1.0;
++
+         /// throw vsg::Exception when reserveMemory() fails to allocated memory on device.
+         bool throwOutOfDeviceMemoryException = true;
+ 
+@@ -53,7 +56,7 @@ namespace vsg
+         ref_ptr<BufferInfo> reserveBuffer(VkDeviceSize totalSize, VkDeviceSize alignment, VkBufferUsageFlags bufferUsageFlags, VkSharingMode sharingMode, VkMemoryPropertyFlags memoryProperties);
+ 
+         using DeviceMemoryOffset = std::pair<ref_ptr<DeviceMemory>, VkDeviceSize>;
+-        DeviceMemoryOffset reserveMemory(VkMemoryRequirements memRequirements, VkMemoryPropertyFlags memoryProperties, void* pNextAllocInfo = nullptr);
++        DeviceMemoryOffset reserveMemory(VkMemoryRequirements memRequirements, VkMemoryPropertyFlags memoryProperties, void* pNextAllocInfo = nullptr, bool texture = false);
+ 
+         VkResult reserve(const BufferInfoList& bufferInfoList, VkDeviceSize alignment, VkBufferUsageFlags bufferUsageFlags, VkSharingMode sharingMode, VkMemoryPropertyFlags memoryProperties);
+         VkResult reserve(ResourceRequirements& requirements);
+diff --git a/include/vsg/vk/State.h b/include/vsg/vk/State.h
+--- a/include/vsg/vk/State.h
++++ b/include/vsg/vk/State.h
+@@ -20,6 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ 
+ #include <array>
+ #include <stack>
++#include <vector>
+ 
+ namespace vsg
+ {
+@@ -185,6 +186,16 @@ namespace vsg
+         Plane face[POLYTOPE_SIZE];
+         Vector lodScale;
+ 
++        // The planes are only calculated when something needs them, see State::currentFrustum()
++        t_mat4<value_type> lazyModelview;
++        bool lazy = false;
++
++        struct LazyTag
++        {
++        };
++        Frustum(LazyTag, const t_mat4<value_type>& modelview) :
++            lazyModelview(modelview), lazy(true) {}
++
+         Frustum()
+         {
+             face[0].set(1.0, 0.0, 0.0, 1.0);                                    // left plane
+@@ -269,7 +280,8 @@ namespace vsg
+         Frustum _frustumUnit;
+         Frustum _frustumProjected;
+ 
+-        using FrustumStack = std::stack<Frustum>;
++        // std::deque would allocate memory for every other element, they are large
++        using FrustumStack = std::stack<Frustum, std::vector<Frustum>>;
+         FrustumStack _frustumStack;
+ 
+         bool dirty = true;
+@@ -416,7 +428,7 @@ namespace vsg
+ 
+         inline void pushFrustum()
+         {
+-            _frustumStack.push(Frustum(_frustumProjected, modelviewMatrixStack.top()));
++            _frustumStack.emplace(Frustum::LazyTag{}, modelviewMatrixStack.top());
+             if (inheritViewForLODScaling)
+                 _frustumStack.top().computeLodScale(inheritedProjectionMatrix, inheritedViewTransform * modelviewMatrixStack.top());
+             else
+@@ -425,8 +437,22 @@ namespace vsg
+ 
+         inline void applyFrustum()
+         {
+-            _frustumStack.top().set(_frustumProjected, modelviewMatrixStack.top());
+-            _frustumStack.top().computeLodScale(projectionMatrixStack.top(), modelviewMatrixStack.top());
++            auto& frustum = _frustumStack.top();
++            frustum.lazyModelview = modelviewMatrixStack.top();
++            frustum.lazy = true;
++            frustum.computeLodScale(projectionMatrixStack.top(), modelviewMatrixStack.top());
++        }
++
++        // The top of the stack with its planes calculated
++        inline const Frustum& currentFrustum() const
++        {
++            auto& frustum = const_cast<Frustum&>(_frustumStack.top());
++            if (frustum.lazy)
++            {
++                frustum.set(_frustumProjected, frustum.lazyModelview);
++                frustum.lazy = false;
++            }
++            return frustum;
+         }
+ 
+         inline void popFrustum()
+@@ -437,13 +463,13 @@ namespace vsg
+         template<typename T>
+         bool intersect(const t_sphere<T>& s) const
+         {
+-            return _frustumStack.top().intersect(s);
++            return currentFrustum().intersect(s);
+         }
+ 
+         template<typename T>
+         T lodDistance(const t_sphere<T>& s) const
+         {
+-            const auto& frustum = _frustumStack.top();
++            const auto& frustum = currentFrustum();
+             if (!frustum.intersect(s)) return -1.0;
+ 
+             const auto& lodScale = frustum.lodScale;
+diff --git a/src/vsg/app/Presentation.cpp b/src/vsg/app/Presentation.cpp
+--- a/src/vsg/app/Presentation.cpp
++++ b/src/vsg/app/Presentation.cpp
+@@ -15,6 +15,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ 
+ using namespace vsg;
+ 
++namespace vsg
++{
++    // Id for VK_KHR_present_id, 0 = none. TES3MP sets it in the thread that presents the frame.
++    thread_local uint64_t tes3mpPresentId = 0;
++}
++
+ VkResult Presentation::present()
+ {
+     //debug("Presentation::present()");
+@@ -54,6 +60,16 @@ VkResult Presentation::present()
+     presentInfo.pSwapchains = vk_swapchains.data();
+     presentInfo.pImageIndices = indices.data();
+ 
++    const uint64_t presentIds[1] = {tes3mpPresentId};
++    VkPresentIdKHR presentIdInfo = {};
++    if (tes3mpPresentId != 0 && vk_swapchains.size() == 1)
++    {
++        presentIdInfo.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR;
++        presentIdInfo.swapchainCount = 1;
++        presentIdInfo.pPresentIds = presentIds;
++        presentInfo.pNext = &presentIdInfo;
++    }
++
+ #if 0
+     debug( "pdo.presentInfo->present(..)");
+     debug( "    presentInfo.waitSemaphoreCount = ", presentInfo.waitSemaphoreCount);
+diff --git a/src/vsg/app/RecordAndSubmitTask.cpp b/src/vsg/app/RecordAndSubmitTask.cpp
+--- a/src/vsg/app/RecordAndSubmitTask.cpp
++++ b/src/vsg/app/RecordAndSubmitTask.cpp
+@@ -18,6 +18,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ 
+ using namespace vsg;
+ 
++namespace vsg
++{
++    // Id of the frame for NVIDIA Reflex, 0 = none. TES3MP sets it in the thread that submits the frame.
++    thread_local uint64_t tes3mpSubmitPresentId = 0;
++}
++
+ RecordAndSubmitTask::RecordAndSubmitTask(Device* in_device, uint32_t numBuffers) :
+     device(in_device)
+ {
+@@ -37,8 +43,9 @@ RecordAndSubmitTask::RecordAndSubmitTask(Device* in_device, uint32_t numBuffers)
+ 
+     transferTask = TransferTask::create(in_device, numBuffers);
+ 
+-    earlyTransferConsumerCompletedSemaphore = Semaphore::create(in_device);
+-    lateTransferConsumerCompletedSemaphore = Semaphore::create(in_device);
++    // with the default stage the copies wouldn't wait at all
++    earlyTransferConsumerCompletedSemaphore = Semaphore::create(in_device, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
++    lateTransferConsumerCompletedSemaphore = Semaphore::create(in_device, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+ 
+     if (!device->transferTask) device->transferTask = transferTask;
+ }
+@@ -220,15 +227,31 @@ VkResult RecordAndSubmitTask::finish(ref_ptr<RecordedCommandBuffers> recordedCom
+         vk_waitStages.emplace_back(lateDataTransferredSemaphore->pipelineStageFlags());
+     }
+ 
+-    if (earlyDataTransferredSemaphore) transferTask->assignTransferConsumedCompletedSemaphore(TransferTask::TRANSFER_BEFORE_RECORD_TRAVERSAL, earlyTransferConsumerCompletedSemaphore);
+-    if (lateDataTransferredSemaphore) transferTask->assignTransferConsumedCompletedSemaphore(TransferTask::TRANSFER_AFTER_RECORD_TRAVERSAL, lateTransferConsumerCompletedSemaphore);
++    // The next transfer has to wait for this frame, even if nothing was transferred for this one: the frame still reads the
++    // data of an older transfer. A semaphore has to be waited for before it's signalled again. If there was no transfer to
++    // do it, the frame does it here, without holding anything back.
++    if (transferTask)
++    {
++        for (auto mask : {TransferTask::TRANSFER_BEFORE_RECORD_TRAVERSAL, TransferTask::TRANSFER_AFTER_RECORD_TRAVERSAL})
++        {
++            if (auto unused = transferTask->takeTransferConsumerCompletedSemaphore(mask))
++            {
++                // the semaphore of a transfer if the last frame was empty, see above
++                bool fromFrame = unused == earlyTransferConsumerCompletedSemaphore || unused == lateTransferConsumerCompletedSemaphore;
++                vk_waitSemaphores.emplace_back(unused->vk());
++                vk_waitStages.emplace_back(fromFrame ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : unused->pipelineStageFlags());
++            }
++        }
++        transferTask->assignTransferConsumedCompletedSemaphore(TransferTask::TRANSFER_BEFORE_RECORD_TRAVERSAL, earlyTransferConsumerCompletedSemaphore);
++        transferTask->assignTransferConsumedCompletedSemaphore(TransferTask::TRANSFER_AFTER_RECORD_TRAVERSAL, lateTransferConsumerCompletedSemaphore);
++    }
+ 
+     current_fence->dependentSemaphores().clear();
+ 
+     for (auto& window : windows)
+     {
+         auto imageIndex = window->imageIndex();
+-        if (imageIndex >= window->numFrames()) continue;
++        if (!window->visible() || imageIndex >= window->numFrames()) continue;
+ 
+         auto& frame = window->frame(imageIndex);
+ 
+@@ -252,13 +275,10 @@ VkResult RecordAndSubmitTask::finish(ref_ptr<RecordedCommandBuffers> recordedCom
+         current_fence->dependentSemaphores().push_back(semaphore);
+     }
+ 
+-    if (earlyDataTransferredSemaphore)
++    if (transferTask)
+     {
+         vk_signalSemaphores.emplace_back(earlyTransferConsumerCompletedSemaphore->vk());
+         current_fence->dependentSemaphores().push_back(earlyTransferConsumerCompletedSemaphore);
+-    }
+-    if (lateDataTransferredSemaphore)
+-    {
+         vk_signalSemaphores.emplace_back(lateTransferConsumerCompletedSemaphore->vk());
+         current_fence->dependentSemaphores().push_back(lateTransferConsumerCompletedSemaphore);
+     }
+@@ -276,6 +296,14 @@ VkResult RecordAndSubmitTask::finish(ref_ptr<RecordedCommandBuffers> recordedCom
+     submitInfo.signalSemaphoreCount = static_cast<uint32_t>(vk_signalSemaphores.size());
+     submitInfo.pSignalSemaphores = vk_signalSemaphores.data();
+ 
++    VkLatencySubmissionPresentIdNV latencyId = {};
++    if (tes3mpSubmitPresentId != 0)
++    {
++        latencyId.sType = VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV;
++        latencyId.presentID = tes3mpSubmitPresentId;
++        submitInfo.pNext = &latencyId;
++    }
++
+     return queue->submit(submitInfo, current_fence);
+ }
+ 
+diff --git a/src/vsg/app/TransferTask.cpp b/src/vsg/app/TransferTask.cpp
+--- a/src/vsg/app/TransferTask.cpp
++++ b/src/vsg/app/TransferTask.cpp
+@@ -18,8 +18,110 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ #include <vsg/utils/Instrumentation.h>
+ #include <vsg/vk/State.h>
+ 
++#include <vsg/core/Allocator.h>
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <optional>
++#include <unordered_map>
++#include <vector>
++
++namespace
++{
++    // Images with STATIC_DATA_UNREF_AFTER_TRANSFER give up their pixels after the transfer. The memory is freed a bit
++    // later, another thread could be comparing the same data right now (SharedObjects, Data::compare).
++    struct PendingPixelFree
++    {
++        void* pixels;
++        vsg::AllocatorType allocatorType;
++        std::chrono::steady_clock::time_point released;
++    };
++    constexpr std::chrono::milliseconds sPixelFreeDelay{200};
++    std::mutex sPendingPixelFreesMutex;
++    std::vector<PendingPixelFree> sPendingPixelFrees; // oldest first
++
++    // like _delete() of the array classes
++    void freePixels(void* pixels, vsg::AllocatorType allocatorType)
++    {
++        if (allocatorType == vsg::ALLOCATOR_TYPE_NEW_DELETE)
++            delete[] static_cast<uint8_t*>(pixels);
++        else if (allocatorType == vsg::ALLOCATOR_TYPE_MALLOC_FREE)
++            std::free(pixels);
++        else if (allocatorType != vsg::ALLOCATOR_TYPE_NO_DELETE)
++            vsg::deallocate(pixels);
++    }
++
++    void deferPixelFree(void* pixels, vsg::AllocatorType allocatorType)
++    {
++        std::scoped_lock lock(sPendingPixelFreesMutex);
++        sPendingPixelFrees.push_back({pixels, allocatorType, std::chrono::steady_clock::now()});
++    }
++
++    void freeDuePixels()
++    {
++        std::vector<PendingPixelFree> due;
++        {
++            std::scoped_lock lock(sPendingPixelFreesMutex);
++            if (sPendingPixelFrees.empty()) return;
++            const auto now = std::chrono::steady_clock::now();
++            const auto end = std::find_if(sPendingPixelFrees.begin(), sPendingPixelFrees.end(),
++                                          [now](const PendingPixelFree& entry) { return now - entry.released < sPixelFreeDelay; });
++            due.assign(sPendingPixelFrees.begin(), end);
++            sPendingPixelFrees.erase(sPendingPixelFrees.begin(), end);
++        }
++        for (const auto& entry : due) freePixels(entry.pixels, entry.allocatorType);
++    }
++
++    // The main thread waits for the early transfer before it changes the data of the next frame. Data that never changes
++    // goes with the late one, so nobody has to wait for the models and textures of a new cell.
++    bool transferredEarly(const vsg::Data& data)
++    {
++        return data.properties.dataVariance == vsg::DYNAMIC_DATA;
++    }
++
++    // Everything that was loaded behind a loading screen arrives at once, that can be 100 MB. It goes in pieces of this
++    // size. The driver needs a millisecond to allocate or to free 8 MB, and it stops all other threads meanwhile.
++    constexpr VkDeviceSize sPieceSize = 16 * 1024 * 1024;
++
++    VkDeviceSize alignUp(VkDeviceSize offset, VkDeviceSize alignment)
++    {
++        return (offset + alignment - 1) / alignment * alignment;
++    }
++
++    bool requiresCopy(const vsg::ImageInfo& imageInfo, uint32_t deviceID)
++    {
++        if (imageInfo.referenceCount() == 1 || !imageInfo.requiresCopy(deviceID)) return false;
++        // Several ImageInfo can share an image, it's only copied for the first of them. Later the frames that are being
++        // drawn may already use it, and the pixels may be gone.
++        const auto& image = *imageInfo.imageView->image;
++        if (!image.requiresCopy(deviceID)) return false;
++        return image.data->properties.dataVariance != vsg::STATIC_DATA_UNREF_AFTER_TRANSFER || image.data->dataPointer();
++    }
++
++    // The place behind the pixels of this image if they are written to the staging buffer after offset
++    VkDeviceSize endOfImage(const vsg::ImageInfo& imageInfo, VkDeviceSize offset)
++    {
++        // The offset has to be a multiple of the stride and of the texel size of the target
++        const auto& data = *imageInfo.imageView->image->data;
++        const VkDeviceSize texelSize = vsg::getFormatTraits(imageInfo.imageView->format).size;
++        const VkDeviceSize stride = data.stride();
++        offset = alignUp(offset, std::max({stride, texelSize, VkDeviceSize(4)}));
++        return alignUp(offset + std::max<VkDeviceSize>(texelSize * data.valueCount(), data.dataSize()), 4);
++    }
++}
++
+ using namespace vsg;
+ 
++namespace vsg
++{
++    // Bytes that wait for their first transfer. TES3MP prepares fewer new objects per frame if this gets large.
++    std::atomic<uint64_t> tes3mpTransferPending{0};
++}
++
+ TransferTask::TransferTask(Device* in_device, uint32_t numBuffers) :
+     device(in_device),
+     _bufferCount(numBuffers)
+@@ -51,6 +153,14 @@ void TransferTask::assignTransferConsumedCompletedSemaphore(TransferMask transfe
+     if ((transferMask & TRANSFER_AFTER_RECORD_TRAVERSAL) != 0) _lateDataToCopy.transferConsumerCompletedSemaphore = semaphore;
+ }
+ 
++ref_ptr<Semaphore> TransferTask::takeTransferConsumerCompletedSemaphore(TransferMask transferMask)
++{
++    auto& dataToCopy = (transferMask & TRANSFER_BEFORE_RECORD_TRAVERSAL) != 0 ? _earlyDataToCopy : _lateDataToCopy;
++    auto semaphore = dataToCopy.transferConsumerCompletedSemaphore;
++    dataToCopy.transferConsumerCompletedSemaphore.reset();
++    return semaphore;
++}
++
+ void TransferTask::assign(const DynamicData& dynamicData)
+ {
+     CPU_INSTRUMENTATION_L2(instrumentation);
+@@ -71,8 +181,12 @@ void TransferTask::assign(const BufferInfoList& bufferInfoList)
+     {
+         if (bufferInfo->buffer && bufferInfo->data)
+         {
+-            DataToCopy& dataToCopy = (bufferInfo->data->properties.dataVariance >= DYNAMIC_DATA_TRANSFER_AFTER_RECORD) ? _lateDataToCopy : _earlyDataToCopy;
+-            dataToCopy.dataMap[bufferInfo->buffer][bufferInfo->offset] = bufferInfo;
++            DataToCopy& dataToCopy = transferredEarly(*bufferInfo->data) ? _earlyDataToCopy : _lateDataToCopy;
++            auto& offsets = dataToCopy.dataMap[bufferInfo->buffer];
++            const bool added = offsets.find(bufferInfo->offset) == offsets.end();
++            offsets[bufferInfo->offset] = bufferInfo;
++            if (added && &dataToCopy == &_lateDataToCopy)
++                tes3mpTransferPending.fetch_add(bufferInfo->range, std::memory_order_relaxed);
+         }
+         else
+         {
+@@ -205,8 +319,10 @@ void TransferTask::assign(const ImageInfoList& imageInfoList)
+         if (imageInfo->imageView && imageInfo->imageView && imageInfo->imageView->image->data)
+         {
+             log(level, "    imageInfo ", imageInfo, ", ", imageInfo->imageView, ", ", imageInfo->imageView->image, ", ", imageInfo->imageView->image->data);
+-            DataToCopy& dataToCopy = (imageInfo->imageView->image->data->properties.dataVariance >= DYNAMIC_DATA_TRANSFER_AFTER_RECORD) ? _lateDataToCopy : _earlyDataToCopy;
+-            dataToCopy.imageInfoSet.insert(imageInfo);
++            if (!imageInfo->imageView->image->data->dynamic() && !imageInfo->imageView->image->requiresCopy(device->deviceID)) continue;
++            DataToCopy& dataToCopy = transferredEarly(*imageInfo->imageView->image->data) ? _earlyDataToCopy : _lateDataToCopy;
++            if (dataToCopy.imageInfoSet.insert(imageInfo).second && &dataToCopy == &_lateDataToCopy)
++                tes3mpTransferPending.fetch_add(imageInfo->imageView->image->data->dataSize(), std::memory_order_relaxed);
+         }
+     }
+ }
+@@ -228,8 +344,13 @@ void TransferTask::_transferImageInfos(DataToCopy& dataToCopy, VkCommandBuffer v
+         }
+         else
+         {
+-            if (imageInfo->syncModifiedCounts(deviceID))
++            if (requiresCopy(*imageInfo, deviceID))
+             {
++                // the rest goes with the next piece
++                if (endOfImage(*imageInfo, offset) > frame.staging->size) return;
++
++                imageInfo->syncModifiedCounts(deviceID);
++                imageInfo->imageView->image->syncModifiedCount(deviceID);
+                 _transferImageInfo(vk_commandBuffer, frame, offset, *imageInfo);
+             }
+             else
+@@ -256,7 +377,11 @@ void TransferTask::_transferImageInfo(VkCommandBuffer vk_commandBuffer, Transfer
+ 
+     auto& data = imageInfo.imageView->image->data;
+ 
+-    VkDeviceSize image_alignment = std::max(static_cast<VkDeviceSize>(data->stride()), static_cast<VkDeviceSize>(4));
++    // The offset has to be a multiple of the texel size of the target (VUID-vkCmdCopyBufferToImage-dstImage-07975)
++    VkDeviceSize target_texel_size = getFormatTraits(imageInfo.imageView->format).size;
++    VkDeviceSize image_alignment = std::max(std::max(static_cast<VkDeviceSize>(data->stride()),
++                                                     static_cast<VkDeviceSize>(4)),
++                                            target_texel_size);
+     offset = ((offset % image_alignment) == 0) ? offset : ((offset / image_alignment) + 1) * image_alignment;
+ 
+     auto& imageStagingBuffer = frame.staging;
+@@ -335,12 +460,22 @@ void TransferTask::_transferImageInfo(VkCommandBuffer vk_commandBuffer, Transfer
+ 
+     // transfer data.
+     transferImageData(imageInfo.imageView, imageInfo.imageLayout, properties, width, height, depth, mipLevels, imageStagingBuffer, source_offset, vk_commandBuffer, device);
++
++    // Only the pixels are released. The data object stays, the shared objects still need it to find the image.
++    if (data->properties.dataVariance == STATIC_DATA_UNREF_AFTER_TRANSFER)
++    {
++        const auto allocatorType = data->properties.allocatorType;
++        if (void* pixels = data->dataRelease())
++            deferPixelFree(pixels, allocatorType);
++    }
+ }
+ 
+ TransferTask::TransferResult TransferTask::transferData(TransferMask transferMask)
+ {
+     log(level, "TransferTask::transferData(", transferMask, ")");
+ 
++    if ((transferMask & TRANSFER_AFTER_RECORD_TRAVERSAL) != 0) freeDuePixels();
++
+     TransferTask::TransferResult result;
+     if ((transferMask & TRANSFER_BEFORE_RECORD_TRAVERSAL) != 0) result = _transferData(_earlyDataToCopy);
+     if ((transferMask & TRANSFER_AFTER_RECORD_TRAVERSAL) != 0) result = _transferData(_lateDataToCopy);
+@@ -352,107 +487,92 @@ TransferTask::TransferResult TransferTask::_transferData(DataToCopy& dataToCopy)
+     CPU_INSTRUMENTATION_L1_NC(instrumentation, "transferData", COLOR_RECORD);
+ 
+     std::scoped_lock<std::mutex> lock(_mutex);
++    if (&dataToCopy == &_lateDataToCopy)
++        tes3mpTransferPending.store(0, std::memory_order_relaxed);
+ 
+     log(level, "TransferTask::_transferData( ", dataToCopy.name, " ) ", this, ", frameIndex = ", dataToCopy.frameIndex);
+ 
+     uint32_t deviceID = device->deviceID;
+ 
+-    // check to see if any copies are require.
+-    if (!dataToCopy.requiresCopy(deviceID))
++    // Find the modified entries and their size in one pass. There can be thousands of dynamic buffers, and most of them
++    // don't change.
++    struct ModifiedBufferInfo
+     {
+-        return TransferResult{VK_SUCCESS, {}};
++        Buffer* buffer;
++        BufferInfo* bufferInfo;
++    };
++    static thread_local std::vector<ModifiedBufferInfo> modified;
++    static thread_local std::vector<ModifiedBufferInfo> staticDone;
++    modified.clear();
++    staticDone.clear();
++    {
++        VkDeviceSize dataOffset = 0;
++        const VkDeviceSize dataAlignment = 4;
++        for (auto buffer_itr = dataToCopy.dataMap.begin(); buffer_itr != dataToCopy.dataMap.end();)
++        {
++            auto& bufferInfos = buffer_itr->second;
++            for (auto bufferInfo_itr = bufferInfos.begin(); bufferInfo_itr != bufferInfos.end();)
++            {
++                auto& bufferInfo = bufferInfo_itr->second;
++                if (bufferInfo->referenceCount() == 1)
++                {
++                    bufferInfo_itr = bufferInfos.erase(bufferInfo_itr);
++                }
++                else if (!bufferInfo->data)
++                {
++                    // the data was released in the meantime
++                    bufferInfo_itr = bufferInfos.erase(bufferInfo_itr);
++                }
++                else if (bufferInfo->requiresCopy(deviceID))
++                {
++                    modified.push_back({buffer_itr->first.get(), bufferInfo.get()});
++                    VkDeviceSize endOfEntry = dataOffset + bufferInfo->range;
++                    dataOffset = ((endOfEntry % dataAlignment) == 0) ? endOfEntry : ((endOfEntry / dataAlignment) + 1) * dataAlignment;
++                    ++bufferInfo_itr;
++                }
++                else if (!bufferInfo->data->dynamic())
++                {
++                    bufferInfo_itr = bufferInfos.erase(bufferInfo_itr);
++                }
++                else
++                {
++                    ++bufferInfo_itr;
++                }
++            }
++            if (bufferInfos.empty())
++                buffer_itr = dataToCopy.dataMap.erase(buffer_itr);
++            else
++                ++buffer_itr;
++        }
++
++        dataToCopy.dataTotalRegions = modified.size();
++        dataToCopy.dataTotalSize = dataOffset;
+     }
+ 
+     //
+     // begin compute total data size
+     //
+     VkDeviceSize offset = 0;
+-    VkDeviceSize alignment = 4;
+-
+     for (const auto& imageInfo : dataToCopy.imageInfoSet)
+     {
+-        auto data = imageInfo->imageView->image->data;
+-
+-        // adjust offset to make sure it fits with the stride();
+-        VkDeviceSize image_alignment = std::max(static_cast<VkDeviceSize>(data->stride()), alignment);
+-        offset = ((offset % image_alignment) == 0) ? offset : ((offset / image_alignment) + 1) * image_alignment;
+-
+-        VkFormat targetFormat = imageInfo->imageView->format;
+-        auto targetTraits = getFormatTraits(targetFormat);
+-        VkDeviceSize imageSize = (targetTraits.size > 0) ? targetTraits.size * data->valueCount() : data->dataSize();
+-        log(level, "      ", data, ", data->dataSize() = ", data->dataSize(), ", imageSize = ", imageSize, " targetTraits.size = ", targetTraits.size, ", ", data->valueCount(), ", targetFormat = ", targetFormat);
+-
+-        VkDeviceSize endOfEntry = offset + imageSize;
+-        offset = (/*alignment == 1 ||*/ (endOfEntry % alignment) == 0) ? endOfEntry : ((endOfEntry / alignment) + 1) * alignment;
++        if (requiresCopy(*imageInfo, deviceID)) offset = endOfImage(*imageInfo, offset);
+     }
+     dataToCopy.imageTotalSize = offset;
+ 
+     log(level, "    dataToCopy.imageTotalSize = ", dataToCopy.imageTotalSize);
+ 
+-    offset = 0;
+-    dataToCopy.dataTotalRegions = 0;
+-    for (const auto& entry : dataToCopy.dataMap)
+-    {
+-        const auto& bufferInfos = entry.second;
+-        for (const auto& offset_bufferInfo : bufferInfos)
+-        {
+-            const auto& bufferInfo = offset_bufferInfo.second;
+-            VkDeviceSize endOfEntry = offset + bufferInfo->range;
+-            offset = (/*alignment == 1 ||*/ (endOfEntry % alignment) == 0) ? endOfEntry : ((endOfEntry / alignment) + 1) * alignment;
+-            ++dataToCopy.dataTotalRegions;
+-        }
+-    }
+-    dataToCopy.dataTotalSize = offset;
+     log(level, "    dataToCopy.dataTotalSize = ", dataToCopy.dataTotalSize);
+ 
+     //
+     // end of compute size
+     //
+ 
+-    VkDeviceSize totalSize = dataToCopy.dataTotalSize + dataToCopy.imageTotalSize;
++    const VkDeviceSize totalSize = dataToCopy.dataTotalSize + dataToCopy.imageTotalSize;
+     if (totalSize == 0) return TransferResult{VK_SUCCESS, {}};
+ 
+     log(level, "    totalSize = ", totalSize);
+ 
+-    auto& frame = *(dataToCopy.frames[dataToCopy.frameIndex]);
+-    auto& fence = frame.fence;
+-    auto& staging = frame.staging;
+-    auto& commandBuffer = frame.transferCommandBuffer;
+     auto& newSignalSemaphore = dataToCopy.transferCompleteSemaphore;
+-
+-    const auto& copyRegions = frame.copyRegions;
+-    auto& buffer_data = frame.buffer_data;
+-
+-    log(level, "    frameIndex = ", dataToCopy.frameIndex);
+-    log(level, "    frame = ", &frame);
+-    log(level, "    fence = ", fence);
+-    log(level, "    transferQueue = ", transferQueue);
+-    log(level, "    staging = ", staging);
+-    log(level, "    dataToCopy.transferConsumerCompletedSemaphore = ", dataToCopy.transferConsumerCompletedSemaphore, ", ", dataToCopy.transferConsumerCompletedSemaphore ? dataToCopy.transferConsumerCompletedSemaphore->vk() : VK_NULL_HANDLE);
+-    log(level, "    newSignalSemaphore = ", newSignalSemaphore, ", ", newSignalSemaphore ? newSignalSemaphore->vk() : VK_NULL_HANDLE);
+-    log(level, "    copyRegions.size() = ", copyRegions.size());
+-
+-    if (frame.waitOnFence && fence)
+-    {
+-        uint64_t timeout = std::numeric_limits<uint64_t>::max();
+-        if (VkResult result = fence->wait(timeout); result != VK_SUCCESS) return TransferResult{result, {}};
+-        fence->resetFenceAndDependencies();
+-    }
+-    frame.waitOnFence = false;
+-
+-    // advance frameIndex
+-    dataToCopy.frameIndex = (dataToCopy.frameIndex + 1) % dataToCopy.frames.size();
+-
+-    if (!commandBuffer)
+-    {
+-        auto cp = CommandPool::create(device, transferQueue->queueFamilyIndex(), VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT);
+-        commandBuffer = cp->allocate(VK_COMMAND_BUFFER_LEVEL_PRIMARY);
+-    }
+-    else
+-    {
+-        commandBuffer->reset();
+-    }
+-
+     if (!newSignalSemaphore)
+     {
+         // signal transfer submission has completed
+@@ -460,62 +580,161 @@ TransferTask::TransferResult TransferTask::_transferData(DataToCopy& dataToCopy)
+         log(level, "    newSignalSemaphore created ", newSignalSemaphore, ", ", newSignalSemaphore->vk());
+     }
+ 
+-    if (!fence) fence = Fence::create(device);
++    // The size of the next entry that has to be copied
++    size_t nextModified = 0;
++    auto sizeOfNext = [&]() -> std::optional<VkDeviceSize> {
++        for (const auto& imageInfo : dataToCopy.imageInfoSet)
++        {
++            if (requiresCopy(*imageInfo, deviceID)) return endOfImage(*imageInfo, 0);
++        }
++        for (; nextModified < modified.size(); ++nextModified)
++        {
++            const auto& bufferInfo = *modified[nextModified].bufferInfo;
++            if (bufferInfo.requiresCopy(deviceID)) return bufferInfo.range;
++        }
++        return {};
++    };
+ 
+-    VkResult result = VK_SUCCESS;
++    auto next = sizeOfNext();
++    if (!next) return TransferResult{VK_SUCCESS, {}};
+ 
+-    // allocate staging buffer if required
+-    if (!staging || staging->size < totalSize)
++    VkDeviceSize sizeLeft = totalSize;
++    while (next)
+     {
+-        if (totalSize < minimumStagingBufferSize)
++        auto& frame = *(dataToCopy.frames[dataToCopy.frameIndex]);
++        auto& fence = frame.fence;
++        auto& staging = frame.staging;
++        auto& commandBuffer = frame.transferCommandBuffer;
++        auto& copyRegions = frame.copyRegions;
++        auto& buffer_data = frame.buffer_data;
++
++        log(level, "    frameIndex = ", dataToCopy.frameIndex);
++        log(level, "    frame = ", &frame);
++        log(level, "    fence = ", fence);
++        log(level, "    transferQueue = ", transferQueue);
++        log(level, "    staging = ", staging);
++        log(level, "    dataToCopy.transferConsumerCompletedSemaphore = ", dataToCopy.transferConsumerCompletedSemaphore, ", ", dataToCopy.transferConsumerCompletedSemaphore ? dataToCopy.transferConsumerCompletedSemaphore->vk() : VK_NULL_HANDLE);
++
++        if (frame.waitOnFence && fence)
+         {
+-            totalSize = minimumStagingBufferSize;
+-            log(level, "    Clamping totalSize to ", minimumStagingBufferSize);
++            uint64_t timeout = std::numeric_limits<uint64_t>::max();
++            if (VkResult result = fence->wait(timeout); result != VK_SUCCESS) return TransferResult{result, {}};
++            fence->resetFenceAndDependencies();
+         }
++        frame.waitOnFence = false;
+ 
+-        VkDeviceSize previousSize = staging ? staging->size : 0;
++        // advance frameIndex
++        dataToCopy.frameIndex = (dataToCopy.frameIndex + 1) % dataToCopy.frames.size();
+ 
+-        VkMemoryPropertyFlags stagingMemoryPropertiesFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+-        staging = vsg::createBufferAndMemory(device, totalSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_SHARING_MODE_EXCLUSIVE, stagingMemoryPropertiesFlags);
++        if (!commandBuffer)
++        {
++            auto cp = CommandPool::create(device, transferQueue->queueFamilyIndex(), VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT);
++            commandBuffer = cp->allocate(VK_COMMAND_BUFFER_LEVEL_PRIMARY);
++        }
++        else
++        {
++            commandBuffer->reset();
++        }
+ 
+-        auto stagingMemory = staging->getDeviceMemory(deviceID);
+-        buffer_data = nullptr;
+-        result = stagingMemory->map(staging->getMemoryOffset(deviceID), staging->size, 0, &buffer_data);
++        if (!fence) fence = Fence::create(device);
+ 
+-        log(level, "    TransferTask::transferData() frameIndex = ", dataToCopy.frameIndex, ", previousSize = ", previousSize, ", allocated staging buffer = ", staging, ", totalSize = ", totalSize, ", result = ", result);
++        VkResult result = VK_SUCCESS;
++        VkDeviceSize pieceSize = std::max(*next, std::min(sizeLeft, sPieceSize));
+ 
+-        if (result != VK_SUCCESS) return TransferResult{VK_SUCCESS, {}};
+-    }
++        // The staging buffer grows with the largest piece and is kept for a while. It's not in use here, the fence above has
++        // been waited for.
++        {
++            using Clock = std::chrono::steady_clock;
++            static std::mutex s_shrinkMutex;
++            static std::unordered_map<const TransferBlock*, Clock::time_point> s_lastNeeded;
++            std::scoped_lock<std::mutex> shrinkLock(s_shrinkMutex);
++            const auto now = Clock::now();
++            auto& lastNeeded = s_lastNeeded.try_emplace(&frame, now).first->second;
++            if (!staging || staging->size <= minimumStagingBufferSize || pieceSize > staging->size / 4)
++                lastNeeded = now;
++            else if (now - lastNeeded > std::chrono::seconds(60))
++            {
++                log(level, "    releasing oversized staging buffer ", staging, ", size = ", staging->size);
++                staging = nullptr;
++                buffer_data = nullptr;
++                lastNeeded = now;
++            }
++        }
+ 
+-    log(level, "    totalSize = ", totalSize);
++        // allocate staging buffer if required
++        if (!staging || staging->size < pieceSize)
++        {
++            // some more, or it would grow again and again
++            pieceSize = std::max({pieceSize, minimumStagingBufferSize, std::min(pieceSize + pieceSize / 4, sPieceSize)});
++            pieceSize = alignUp(pieceSize, 1024 * 1024);
+ 
+-    VkCommandBufferBeginInfo beginInfo = {};
+-    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+-    beginInfo.pInheritanceInfo = nullptr;
++            VkDeviceSize previousSize = staging ? staging->size : 0;
+ 
+-    VkCommandBuffer vk_commandBuffer = *commandBuffer;
+-    vkBeginCommandBuffer(vk_commandBuffer, &beginInfo);
++            VkMemoryPropertyFlags stagingMemoryPropertiesFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
++            staging = vsg::createBufferAndMemory(device, pieceSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_SHARING_MODE_EXCLUSIVE, stagingMemoryPropertiesFlags);
+ 
+-    offset = 0;
+-    {
+-        COMMAND_BUFFER_INSTRUMENTATION(instrumentation, *commandBuffer, "transferData", COLOR_GPU)
++            auto stagingMemory = staging->getDeviceMemory(deviceID);
++            buffer_data = nullptr;
++            result = stagingMemory->map(staging->getMemoryOffset(deviceID), staging->size, 0, &buffer_data);
+ 
+-        // transfer the modified BufferInfo and ImageInfo
+-        _transferImageInfos(dataToCopy, vk_commandBuffer, frame, offset);
+-        _transferBufferInfos(dataToCopy, vk_commandBuffer, frame, offset);
+-    }
++            log(level, "    TransferTask::transferData() frameIndex = ", dataToCopy.frameIndex, ", previousSize = ", previousSize, ", allocated staging buffer = ", staging, ", pieceSize = ", pieceSize, ", result = ", result);
+ 
+-    vkEndCommandBuffer(vk_commandBuffer);
++            if (result != VK_SUCCESS) return TransferResult{VK_SUCCESS, {}};
++        }
++
++        VkCommandBufferBeginInfo beginInfo = {};
++        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
++        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
++        beginInfo.pInheritanceInfo = nullptr;
++
++        VkCommandBuffer vk_commandBuffer = *commandBuffer;
++        vkBeginCommandBuffer(vk_commandBuffer, &beginInfo);
++
++        VkDeviceSize offset = 0;
++        {
++            COMMAND_BUFFER_INSTRUMENTATION(instrumentation, *commandBuffer, "transferData", COLOR_GPU)
++
++            // transfer the modified BufferInfo and ImageInfo
++            _transferImageInfos(dataToCopy, vk_commandBuffer, frame, offset);
++
++            // one copy command for each buffer
++            for (bool full = false; nextModified < modified.size() && !full;)
++            {
++                Buffer* buffer = modified[nextModified].buffer;
++                copyRegions.clear();
++                for (; nextModified < modified.size() && modified[nextModified].buffer == buffer; ++nextModified)
++                {
++                    BufferInfo* bufferInfo = modified[nextModified].bufferInfo;
++                    if (offset + bufferInfo->range > staging->size)
++                    {
++                        // the rest goes with the next piece
++                        full = true;
++                        break;
++                    }
++                    if (!bufferInfo->syncModifiedCounts(deviceID))
++                        continue;
++                    char* ptr = reinterpret_cast<char*>(buffer_data) + offset;
++                    std::memcpy(ptr, bufferInfo->data->dataPointer(), bufferInfo->range);
++                    copyRegions.push_back(VkBufferCopy{offset, bufferInfo->offset, bufferInfo->range});
++                    offset = alignUp(offset + bufferInfo->range, 4);
++                    if (!bufferInfo->data->dynamic())
++                        staticDone.push_back(modified[nextModified]);
++                }
++                if (!copyRegions.empty())
++                    vkCmdCopyBuffer(vk_commandBuffer, staging->vk(deviceID), buffer->vk(deviceID), static_cast<uint32_t>(copyRegions.size()), copyRegions.data());
++            }
++        }
++
++        vkEndCommandBuffer(vk_commandBuffer);
++
++        next = sizeOfNext();
++        sizeLeft -= std::min(sizeLeft, offset);
+ 
+-    // if no regions to copy have been found then commandBuffer will be empty so no need to submit it to queue and signal the associated semaphore
+-    if (offset > 0)
+-    {
+         // submit the transfer commands
+         VkSubmitInfo submitInfo = {};
+         submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+ 
+-        // set up vulkan wait semaphore
++        // set up vulkan wait semaphore, the first piece waits for the frame that still uses the old data
+         std::vector<VkSemaphore> vk_waitSemaphores;
+         std::vector<VkPipelineStageFlags> vk_waitStages;
+         if (dataToCopy.transferConsumerCompletedSemaphore)
+@@ -526,10 +745,9 @@ TransferTask::TransferResult TransferTask::_transferData(DataToCopy& dataToCopy)
+             log(level, "TransferTask::_transferData( ", dataToCopy.name, " ) submit dataToCopy.transferConsumerCompletedSemaphore = ", dataToCopy.transferConsumerCompletedSemaphore);
+         }
+ 
+-        // set up the vulkan signal semaphore
++        // set up the vulkan signal semaphore, the last piece signals it for all of them
+         std::vector<VkSemaphore> vk_signalSemaphores;
+-
+-        vk_signalSemaphores.push_back(*newSignalSemaphore);
++        if (!next) vk_signalSemaphores.push_back(*newSignalSemaphore);
+ 
+         submitInfo.waitSemaphoreCount = static_cast<uint32_t>(vk_waitSemaphores.size());
+         submitInfo.pWaitSemaphores = vk_waitSemaphores.data();
+@@ -550,14 +768,26 @@ TransferTask::TransferResult TransferTask::_transferData(DataToCopy& dataToCopy)
+         dataToCopy.transferConsumerCompletedSemaphore.reset();
+ 
+         if (result != VK_SUCCESS) return TransferResult{result, {}};
+-
+-        return TransferResult{VK_SUCCESS, newSignalSemaphore};
+     }
+-    else
++
++    // static data is only transferred once
++    for (const auto& done : staticDone)
+     {
+-        log(level, "Nothing to submit");
+-        return TransferResult{VK_SUCCESS, {}};
++        auto buffer_itr = dataToCopy.dataMap.find(ref_ptr<Buffer>(done.buffer));
++        if (buffer_itr == dataToCopy.dataMap.end())
++            continue;
++        auto& bufferInfos = buffer_itr->second;
++        auto bufferInfo_itr = bufferInfos.find(done.bufferInfo->offset);
++        if (bufferInfo_itr == bufferInfos.end() || bufferInfo_itr->second.get() != done.bufferInfo)
++            continue;
++        if (done.bufferInfo->data && done.bufferInfo->data->properties.dataVariance == STATIC_DATA_UNREF_AFTER_TRANSFER)
++            done.bufferInfo->data.reset();
++        bufferInfos.erase(bufferInfo_itr);
++        if (bufferInfos.empty())
++            dataToCopy.dataMap.erase(buffer_itr);
+     }
++
++    return TransferResult{VK_SUCCESS, newSignalSemaphore};
+ }
+ 
+ ////////////////////////////////////////////////////////////////////////////////////////////////////
+@@ -667,8 +897,9 @@ void vsg::transferImageData(ref_ptr<ImageView> imageView, VkImageLayout targetIm
+     preCopyBarrier.subresourceRange.levelCount = mipLevels;
+     preCopyBarrier.subresourceRange.baseMipLevel = 0;
+ 
++    // starts after the semaphore the submit waits for
+     vkCmdPipelineBarrier(commandBuffer,
+-                         VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
++                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                          0, nullptr,
+                          0, nullptr,
+                          1, &preCopyBarrier);
+diff --git a/src/vsg/app/Viewer.cpp b/src/vsg/app/Viewer.cpp
+--- a/src/vsg/app/Viewer.cpp
++++ b/src/vsg/app/Viewer.cpp
+@@ -226,6 +226,13 @@ bool Viewer::acquireNextFrame()
+             {
+                 // force a rebuild of the Swapchain by calling Window::resize();
+                 window->resize();
++
++                // the window was minimized and has no size, so there is nothing to acquire
++                if (!window->visible())
++                {
++                    result = VK_SUCCESS;
++                    break;
++                }
+             }
+             else if (result == VK_ERROR_DEVICE_LOST)
+             {
+diff --git a/src/vsg/app/Window.cpp b/src/vsg/app/Window.cpp
+--- a/src/vsg/app/Window.cpp
++++ b/src/vsg/app/Window.cpp
+@@ -275,6 +275,9 @@ void Window::buildSwapchain()
+         _frames.clear();
+         _indices.clear();
+ 
++        // if the last image came with VK_SUBOPTIMAL_KHR, nobody has waited for its semaphore and it can't be used again
++        _availableSemaphores.clear();
++
+         _depthImageView.reset();
+         _depthImage.reset();
+ 
+@@ -447,6 +450,16 @@ VkResult Window::acquireNextImage(uint64_t timeout)
+     uint32_t nextImageIndex;
+     VkResult result = _swapchain->acquireNextImage(timeout, availableSemaphore, {}, nextImageIndex);
+ 
++    if (result == VK_SUBOPTIMAL_KHR)
++    {
++        // The viewer builds a new swapchain, which may fit better. Some drivers say this about every swapchain,
++        // so it's only tried once for each size. After that the image is used as it is.
++        if (_suboptimalExtent == _extent2D)
++            result = VK_SUCCESS;
++        else
++            _suboptimalExtent = _extent2D;
++    }
++
+     if (result == VK_SUCCESS)
+     {
+         // the acquired image's semaphore must be available now so make it the new _availableSemaphore and set its entry to the one to use for the next frame by swapping ref_ptr<>'s
+diff --git a/src/vsg/core/Allocator.cpp b/src/vsg/core/Allocator.cpp
+--- a/src/vsg/core/Allocator.cpp
++++ b/src/vsg/core/Allocator.cpp
+@@ -23,7 +23,7 @@ using namespace vsg;
+ 
+ std::unique_ptr<Allocator>& Allocator::instance()
+ {
+-    static std::unique_ptr<Allocator> s_allocator(new IntrusiveAllocator());
++    static std::unique_ptr<Allocator> s_allocator(new IntrusiveAllocator(objectAlignment));
+     return s_allocator;
+ }
+ 
+diff --git a/src/vsg/core/Data.cpp b/src/vsg/core/Data.cpp
+--- a/src/vsg/core/Data.cpp
++++ b/src/vsg/core/Data.cpp
+@@ -18,6 +18,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ #include <vsg/io/Logger.h>
+ #include <vsg/io/Output.h>
+ 
++#include <functional>
++
+ using namespace vsg;
+ 
+ int Data::Properties::compare(const Properties& rhs) const
+@@ -62,6 +64,27 @@ int Data::compare(const Object& rhs_object) const
+ 
+     if ((result = properties.compare(rhs.properties))) return result;
+ 
++    // The pixels can be released after the transfer (TransferTask::_transferImageInfo), even right now by another thread.
++    // That's why the pointers are only read once. Data without pixels is only equal to itself.
++    if (properties.dataVariance == STATIC_DATA_UNREF_AFTER_TRANSFER)
++    {
++        const void* lhsPointer = dataPointer();
++        const void* rhsPointer = rhs.dataPointer();
++        if (!lhsPointer || !rhsPointer)
++        {
++            if (this == &rhs) return 0;
++            if (lhsPointer) return -1;
++            if (rhsPointer) return 1;
++            return std::less<const Data*>()(this, &rhs) ? -1 : 1;
++        }
++        const std::size_t lhsSize = dataSize();
++        const std::size_t rhsSize = rhs.dataSize();
++        if (lhsSize < rhsSize) return -1;
++        if (lhsSize > rhsSize) return 1;
++        if (lhsSize == 0) return 0;
++        return std::memcmp(lhsPointer, rhsPointer, lhsSize);
++    }
++
+     // the shorter data is less
+     if (dataSize() < rhs.dataSize()) return -1;
+     if (dataSize() > rhs.dataSize()) return 1;
+diff --git a/src/vsg/core/IntrusiveAllocator.cpp b/src/vsg/core/IntrusiveAllocator.cpp
+--- a/src/vsg/core/IntrusiveAllocator.cpp
++++ b/src/vsg/core/IntrusiveAllocator.cpp
+@@ -48,7 +48,8 @@ IntrusiveAllocator::MemoryBlock::MemoryBlock(const std::string& in_name, size_t
+ 
+     memory = static_cast<Element*>(operator new(blockSize, std::align_val_t{blockAlignment}));
+     memoryEnd = memory + blockSize / sizeof(Element);
+-    capacity = static_cast<Element::Index>(blockSize / alignment);
++    // positions count elements, not aligned pieces
++    capacity = static_cast<Element::Index>(blockSize / sizeof(Element));
+     firstSlot = static_cast<Element::Index>(((1 + elementAlignment) / elementAlignment) * elementAlignment - 1);
+ 
+     Element::Index max_slot_size = (1 << 15);
+diff --git a/src/vsg/core/Object.cpp b/src/vsg/core/Object.cpp
+--- a/src/vsg/core/Object.cpp
++++ b/src/vsg/core/Object.cpp
+@@ -20,6 +20,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ #include <vsg/io/Logger.h>
+ #include <vsg/io/Output.h>
+ 
++#include <mutex>
++
+ using namespace vsg;
+ 
+ Object::Object() :
+@@ -225,10 +227,15 @@ void Object::setAuxiliary(Auxiliary* auxiliary)
+ Auxiliary* Object::getOrCreateAuxiliary()
+ {
+     //debug("Object::getOrCreateAuxiliary() _auxiliary=",  _auxiliary);
++    // Two threads could create an Auxiliary for the same object at the same time. An observer_ptr with the lost one
++    // would never learn that the object was deleted.
++    static std::mutex s_createMutex;
++    std::scoped_lock<std::mutex> lock(s_createMutex);
+     if (!_auxiliary)
+     {
+-        _auxiliary = new Auxiliary(this);
+-        _auxiliary->ref();
++        auto auxiliary = new Auxiliary(this);
++        auxiliary->ref();
++        _auxiliary = auxiliary;
+     }
+     return _auxiliary;
+ }
+diff --git a/src/vsg/io/read.cpp b/src/vsg/io/read.cpp
+--- a/src/vsg/io/read.cpp
++++ b/src/vsg/io/read.cpp
+@@ -75,43 +75,57 @@ ref_ptr<Object> vsg::read(const Path& filename, ref_ptr<const Options> options)
+ 
+     if (options && options->sharedObjects && options->sharedObjects->suitable(filename))
+     {
+-        auto loadedObject = LoadedObject::create(filename, options);
++        auto& sharedObjects = *options->sharedObjects;
++        for (int attempt = 0;; ++attempt)
++        {
++            auto loadedObject = LoadedObject::create(filename, options);
+ 
+-        options->sharedObjects->share(loadedObject, [&](auto load) {
+-            load->object = read_file();
++            sharedObjects.share(loadedObject, [&](auto load) {
++                load->object = read_file();
+ 
+-            if (load->object && options && options->findDynamicObjects && options->propagateDynamicObjects)
+-            {
+-                // invoke the find and propagate visitors to collate all the dynamic objects that will need to be cloned.
++                if (load->object && options && options->findDynamicObjects && options->propagateDynamicObjects)
++                {
++                    // invoke the find and propagate visitors to collate all the dynamic objects that will need to be cloned.
+ 
+-                std::scoped_lock<std::mutex> fdo_lock(options->findDynamicObjects->mutex);
++                    std::scoped_lock<std::mutex> fdo_lock(options->findDynamicObjects->mutex);
+ 
+-                options->findDynamicObjects->dynamicObjects.clear();
+-                load->object->accept(*(options->findDynamicObjects));
++                    options->findDynamicObjects->dynamicObjects.clear();
++                    load->object->accept(*(options->findDynamicObjects));
+ 
+-                std::scoped_lock<std::mutex> pdo_lock(options->propagateDynamicObjects->mutex);
+-                options->propagateDynamicObjects->dynamicObjects.swap(options->findDynamicObjects->dynamicObjects);
+-                load->object->accept(*(options->propagateDynamicObjects));
++                    std::scoped_lock<std::mutex> pdo_lock(options->propagateDynamicObjects->mutex);
++                    options->propagateDynamicObjects->dynamicObjects.swap(options->findDynamicObjects->dynamicObjects);
++                    load->object->accept(*(options->propagateDynamicObjects));
+ 
+-                load->dynamicObjects.swap(options->propagateDynamicObjects->dynamicObjects);
+-            }
+-        });
++                    load->dynamicObjects.swap(options->propagateDynamicObjects->dynamicObjects);
++                }
++            });
+ 
+-        if (!loadedObject->dynamicObjects.empty())
+-        {
+-            vsg::CopyOp copyop;
+-            auto duplicate = copyop.duplicate = new vsg::Duplicate;
+-            for (auto& object : loadedObject->dynamicObjects)
++            // SharedObjects::prune() holds this mutex while it clears the objects of all entries for a moment. If it has
++            // dropped this entry, the file is read again.
++            ref_ptr<Object> object;
+             {
+-                duplicate->insert(object);
++                std::scoped_lock<std::recursive_mutex> lock(sharedObjects.mutex);
++                object = loadedObject->object;
+             }
++            if (!object && attempt == 0)
++                continue;
+ 
+-            vsg::info("loaded filename = ", filename, ", object = ", loadedObject->object, ", dynamicObjects.size() = ", loadedObject->dynamicObjects.size());
++            if (!loadedObject->dynamicObjects.empty())
++            {
++                vsg::CopyOp copyop;
++                auto duplicate = copyop.duplicate = new vsg::Duplicate;
++                for (auto& dynamicObject : loadedObject->dynamicObjects)
++                {
++                    duplicate->insert(dynamicObject);
++                }
+ 
+-            return copyop(loadedObject->object);
+-        }
++                vsg::info("loaded filename = ", filename, ", object = ", object, ", dynamicObjects.size() = ", loadedObject->dynamicObjects.size());
++
++                return copyop(object);
++            }
+ 
+-        return loadedObject->object;
++            return object;
++        }
+     }
+     else
+     {
+diff --git a/src/vsg/state/DescriptorImage.cpp b/src/vsg/state/DescriptorImage.cpp
+--- a/src/vsg/state/DescriptorImage.cpp
++++ b/src/vsg/state/DescriptorImage.cpp
+@@ -120,9 +120,11 @@ void DescriptorImage::compile(Context& context)
+             }
+ 
+             auto& imageView = *imageInfo->imageView;
++            // Only the first copy of dynamic data belongs here. Later the image can be in use, so the transfer task does it.
++            const bool leaveToTransferTask = imageView.image && imageView.image->data && imageView.image->data->dynamic() && imageView.image->vk(context.deviceID) != VK_NULL_HANDLE;
+             imageView.compile(context);
+ 
+-            if (!transferTask && imageView.image && imageView.image->syncModifiedCount(context.deviceID))
++            if (!transferTask && !leaveToTransferTask && imageView.image && imageView.image->syncModifiedCount(context.deviceID))
+             {
+                 const auto& image = *imageView.image;
+                 context.copy(image.data, imageInfo, image.mipLevels);
+diff --git a/src/vsg/state/DescriptorSet.cpp b/src/vsg/state/DescriptorSet.cpp
+--- a/src/vsg/state/DescriptorSet.cpp
++++ b/src/vsg/state/DescriptorSet.cpp
+@@ -81,7 +81,7 @@ void DescriptorSet::compile(Context& context)
+ 
+         for (auto& descriptor : descriptors) descriptor->compile(context);
+ 
+-        _implementation[context.deviceID] = context.allocateDescriptorSet(setLayout);
++        _implementation[context.deviceID] = context.allocateDescriptorSet(setLayout, Implementation::bindingMask(descriptors));
+         _implementation[context.deviceID]->assign(context, descriptors);
+     }
+ }
+@@ -155,6 +155,15 @@ void DescriptorSet::Implementation::assign(Context& context, const Descriptors&
+ 
+     // clean up scratch memory so it can be reused.
+     context.scratchMemory->release();
++
++    _writtenBindings |= bindingMask(in_descriptors);
++}
++
++uint64_t DescriptorSet::Implementation::bindingMask(const Descriptors& descriptors)
++{
++    uint64_t mask = 0;
++    for (auto& descriptor : descriptors) mask |= uint64_t(1) << std::min(descriptor->dstBinding, 63u);
++    return mask;
+ }
+ 
+ void DescriptorSet::Implementation::recycle(ref_ptr<DescriptorSet::Implementation>& dsi)
+diff --git a/src/vsg/state/Image.cpp b/src/vsg/state/Image.cpp
+--- a/src/vsg/state/Image.cpp
++++ b/src/vsg/state/Image.cpp
+@@ -17,6 +17,33 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ 
+ using namespace vsg;
+ 
++namespace
++{
++    MemoryBufferPools::DeviceMemoryOffset reserveDeviceMemory(MemoryBufferPools& pools, const VkMemoryRequirements& memRequirements, VkImageUsageFlags usage, void* pNextAllocInfo)
++    {
++        const VkImageUsageFlags targetUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
++        const bool texture = (usage & targetUsage) == 0;
++
++        // Large render targets get memory of their own, which goes back to the driver when they are replaced.
++        // In a pool the textures would fill the gap, and the next render targets wouldn't fit on the graphics card.
++        if (!texture && memRequirements.size >= pools.minimumDeviceMemorySize / 4)
++        {
++            try
++            {
++                auto memory = DeviceMemory::create(pools.device, memRequirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, pNextAllocInfo);
++                memory->reserve(memRequirements.size);
++                return {memory, 0};
++            }
++            catch (const Exception&)
++            {
++                // the graphics card is full, the pools know what to do then
++            }
++        }
++
++        return pools.reserveMemory(memRequirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, pNextAllocInfo, texture);
++    }
++} // namespace
++
+ void Image::VulkanData::release()
+ {
+     if (image)
+@@ -151,7 +178,7 @@ VkResult Image::allocateAndBindMemory(Device* device, VkMemoryPropertyFlags memo
+         auto deviceMemoryBufferPools = device->deviceMemoryBufferPools.ref_ptr();
+         if (deviceMemoryBufferPools)
+         {
+-            auto [memory, offset] = deviceMemoryBufferPools->reserveMemory(memRequirements, memoryProperties);
++            auto [memory, offset] = reserveDeviceMemory(*deviceMemoryBufferPools, memRequirements, usage, pNextAllocInfo);
+ 
+             return bind(memory, offset);
+         }
+@@ -229,7 +256,7 @@ VkResult Image::compile(MemoryBufferPools& memoryBufferPools)
+     VkMemoryRequirements memRequirements;
+     vkGetImageMemoryRequirements(*device, vd.image, &memRequirements);
+ 
+-    auto [deviceMemory, offset] = memoryBufferPools.reserveMemory(memRequirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
++    auto [deviceMemory, offset] = reserveDeviceMemory(memoryBufferPools, memRequirements, usage, nullptr);
+     if (deviceMemory)
+     {
+         vd.requiresDataCopy = data.valid();
+@@ -237,6 +264,8 @@ VkResult Image::compile(MemoryBufferPools& memoryBufferPools)
+     }
+     else
+     {
++        // without memory it must not be taken for a compiled image the next time
++        vd.release();
+         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+     }
+ }
+diff --git a/src/vsg/state/ImageView.cpp b/src/vsg/state/ImageView.cpp
+--- a/src/vsg/state/ImageView.cpp
++++ b/src/vsg/state/ImageView.cpp
+@@ -179,12 +179,7 @@ ref_ptr<ImageView> vsg::createImageView(vsg::Context& context, ref_ptr<Image> im
+ 
+     image->compile(device);
+ 
+-    // get memory requirements
+-    VkMemoryRequirements memRequirements = image->getMemoryRequirements(device->deviceID);
+-
+-    // allocate memory with out export memory info extension
+-    auto [deviceMemory, offset] = context.deviceMemoryBufferPools->reserveMemory(memRequirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+-    image->bind(deviceMemory, offset);
++    image->allocateAndBindMemory(device);
+ 
+     auto imageView = ImageView::create(image, aspectFlags);
+     imageView->compile(device);
+diff --git a/src/vsg/utils/ShaderCompiler.cpp b/src/vsg/utils/ShaderCompiler.cpp
+--- a/src/vsg/utils/ShaderCompiler.cpp
++++ b/src/vsg/utils/ShaderCompiler.cpp
+@@ -30,6 +30,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ #endif
+ 
+ #include <algorithm>
++#include <cstring>
+ #include <iomanip>
+ 
+ #ifndef VK_API_VERSION_MAJOR
+@@ -37,6 +38,102 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ #    define VK_API_VERSION_MINOR(version) (((uint32_t)(version) >> 12) & 0x3FFU)
+ #endif
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <functional>
++#include <sstream>
++#include <thread>
++
++namespace
++{
++    // Compiled shaders are kept on disk. Compiling takes a while, and the game would stutter whenever it needs a new
++    // variant. The key contains everything that changes the result. TES3MP_SPIRV_CACHE sets another folder.
++    const std::string& spirvCacheDirectory()
++    {
++        static const std::string directory = [] {
++            std::string base;
++            if (const char* custom = std::getenv("TES3MP_SPIRV_CACHE"); custom && *custom)
++                base = custom;
++            else if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
++                base = std::string(xdg) + "/tes3mp-vsg/spirv";
++            else if (const char* home = std::getenv("HOME"); home && *home)
++                base = std::string(home) + "/.cache/tes3mp-vsg/spirv";
++            else if (const char* local = std::getenv("LOCALAPPDATA"); local && *local)
++                base = std::string(local) + "/tes3mp-vsg/spirv";
++            if (base.empty()) return std::string();
++            std::error_code error;
++            std::filesystem::create_directories(base, error);
++            return error ? std::string() : base;
++        }();
++        return directory;
++    }
++
++    uint64_t fnv1a(const std::string& text, uint64_t hash)
++    {
++        for (unsigned char c : text)
++        {
++            hash ^= c;
++            hash *= 0x100000001b3ULL;
++        }
++        return hash;
++    }
++
++    constexpr char sSpirvMagic[8] = {'T', '3', 'S', 'P', 'I', 'R', 'V', '1'};
++
++    bool readSpirvCache(const std::string& path, uint64_t check, vsg::ShaderStages& shaders)
++    {
++        std::ifstream file(path, std::ios::binary);
++        if (!file) return false;
++        char magic[8];
++        uint64_t storedCheck = 0;
++        uint32_t count = 0;
++        if (!file.read(magic, sizeof(magic)) || std::memcmp(magic, sSpirvMagic, sizeof(magic)) != 0) return false;
++        if (!file.read(reinterpret_cast<char*>(&storedCheck), sizeof(storedCheck)) || storedCheck != check) return false;
++        if (!file.read(reinterpret_cast<char*>(&count), sizeof(count)) || count != shaders.size()) return false;
++        std::vector<vsg::ShaderModule::SPIRV> codes(count);
++        for (uint32_t i = 0; i < count; ++i)
++        {
++            uint32_t stage = 0;
++            uint64_t words = 0;
++            if (!file.read(reinterpret_cast<char*>(&stage), sizeof(stage)) || stage != static_cast<uint32_t>(shaders[i]->stage)) return false;
++            if (!file.read(reinterpret_cast<char*>(&words), sizeof(words)) || words == 0 || words > (64u << 20)) return false;
++            codes[i].resize(static_cast<size_t>(words));
++            if (!file.read(reinterpret_cast<char*>(codes[i].data()), static_cast<std::streamsize>(words * sizeof(uint32_t)))) return false;
++        }
++        for (uint32_t i = 0; i < count; ++i) shaders[i]->module->code = std::move(codes[i]);
++        return true;
++    }
++
++    void writeSpirvCache(const std::string& path, uint64_t check, const vsg::ShaderStages& shaders)
++    {
++        std::ostringstream suffix;
++        suffix << ".tmp" << std::hash<std::thread::id>()(std::this_thread::get_id());
++        const std::string temporary = path + suffix.str();
++        {
++            std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
++            if (!file) return;
++            const uint32_t count = static_cast<uint32_t>(shaders.size());
++            file.write(sSpirvMagic, sizeof(sSpirvMagic));
++            file.write(reinterpret_cast<const char*>(&check), sizeof(check));
++            file.write(reinterpret_cast<const char*>(&count), sizeof(count));
++            for (const auto& shader : shaders)
++            {
++                const uint32_t stage = static_cast<uint32_t>(shader->stage);
++                const uint64_t words = shader->module->code.size();
++                file.write(reinterpret_cast<const char*>(&stage), sizeof(stage));
++                file.write(reinterpret_cast<const char*>(&words), sizeof(words));
++                file.write(reinterpret_cast<const char*>(shader->module->code.data()), static_cast<std::streamsize>(words * sizeof(uint32_t)));
++            }
++            if (!file) { file.close(); std::remove(temporary.c_str()); return; }
++        }
++        std::error_code error; // std::rename() doesn't replace a file in Windows
++        std::filesystem::rename(temporary, path, error);
++        if (error) std::filesystem::remove(temporary, error);
++    }
++}
++
+ using namespace vsg;
+ 
+ namespace
+@@ -131,6 +228,49 @@ bool ShaderCompiler::supported() const
+ #if VSG_SUPPORTS_ShaderCompiler
+ bool ShaderCompiler::compile(ShaderStages& shaders, const std::vector<std::string>& defines, ref_ptr<const Options> options)
+ {
++    std::string cachePath;
++    uint64_t cacheCheck = 0;
++    if (const std::string& cacheDirectory = spirvCacheDirectory(); !cacheDirectory.empty() && !shaders.empty())
++    {
++        std::ostringstream key;
++        key << "tes3mp-spirv-1|" << VSG_VERSION_STRING << "|optimizer" << VSG_SUPPORTS_ShaderOptimizer << "|" << shaders.size();
++        bool cacheable = true;
++        for (const auto& shader : shaders)
++        {
++            if (!shader || !shader->module || shader->module->source.empty())
++            {
++                cacheable = false;
++                break;
++            }
++            auto settings = shader->module->hints ? shader->module->hints : defaults;
++            if (!settings)
++            {
++                cacheable = false;
++                break;
++            }
++            std::string source = vsg::insertIncludes(shader->module->source, options);
++            std::vector<std::string> combinedDefines(defines);
++            for (const auto& define : settings->defines) combinedDefines.push_back(define);
++            if (!combinedDefines.empty()) source = combineSourceAndDefines(source, combinedDefines);
++            key << "|stage" << static_cast<uint32_t>(shader->stage) << "|vk" << settings->vulkanVersion << "|in"
++                << settings->clientInputVersion << "|lang" << static_cast<int>(settings->language) << "|ver"
++                << settings->defaultVersion << "|target" << static_cast<int>(settings->target) << "|fwd"
++                << settings->forwardCompatible << "|debug" << settings->generateDebugInfo << "|opt" << settings->optimize
++                << "|len" << source.size() << "|" << source;
++        }
++        if (cacheable)
++        {
++            const std::string text = key.str();
++            const uint64_t name = fnv1a(text, 0xcbf29ce484222325ULL);
++            cacheCheck = fnv1a(text, 0x84222325cbf29ce4ULL) ^ static_cast<uint64_t>(text.size());
++            char file[24];
++            std::snprintf(file, sizeof(file), "%016llx.spv", static_cast<unsigned long long>(name));
++            cachePath = cacheDirectory + "/" + file;
++            if (readSpirvCache(cachePath, cacheCheck, shaders))
++                return true;
++        }
++    }
++    const bool compiled = [&]() -> bool {
+     // need to balance the inits.
+     if (!_initialized)
+     {
+@@ -381,6 +521,14 @@ bool ShaderCompiler::compile(ShaderStages& shaders, const std::vector<std::strin
+     }
+ 
+     return true;
++    }();
++    if (compiled && !cachePath.empty())
++    {
++        bool complete = true;
++        for (const auto& shader : shaders) complete = complete && shader && shader->module && !shader->module->code.empty();
++        if (complete) writeSpirvCache(cachePath, cacheCheck, shaders);
++    }
++    return compiled;
+ }
+ #else
+ bool ShaderCompiler::compile(ShaderStages&, const std::vector<std::string>&, ref_ptr<const Options> /*options*/)
+diff --git a/src/vsg/vk/Context.cpp b/src/vsg/vk/Context.cpp
+--- a/src/vsg/vk/Context.cpp
++++ b/src/vsg/vk/Context.cpp
+@@ -224,9 +224,9 @@ VkResult Context::reserve(ResourceRequirements& requirements)
+     return result;
+ }
+ 
+-ref_ptr<DescriptorSet::Implementation> Context::allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout)
++ref_ptr<DescriptorSet::Implementation> Context::allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout, uint64_t bindings)
+ {
+-    return descriptorPools->allocateDescriptorSet(descriptorSetLayout);
++    return descriptorPools->allocateDescriptorSet(descriptorSetLayout, bindings);
+ }
+ 
+ void Context::copy(ref_ptr<Data> data, ref_ptr<ImageInfo> dest)
+diff --git a/src/vsg/vk/DescriptorPool.cpp b/src/vsg/vk/DescriptorPool.cpp
+--- a/src/vsg/vk/DescriptorPool.cpp
++++ b/src/vsg/vk/DescriptorPool.cpp
+@@ -18,10 +18,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ #include <vsg/vk/Context.h>
+ #include <vsg/vk/DescriptorPool.h>
+ 
++#include <atomic>
++#include <mutex>
++#include <unordered_map>
++
+ using namespace vsg;
+ 
+ namespace
+ {
++    // The GPU may still use a recycled descriptor set in a frame that isn't finished, so it has to wait a few frames
++    // before it's given out again. TES3MP counts the frames with descriptorRecycleAdvanceFrame(). Without that
++    // nothing is delayed.
++    std::atomic<uint64_t> sRecycleFrame{0};
++    constexpr uint64_t sRecycleDelay = 3;
++    std::mutex sRecycleMutex;
++    std::unordered_map<const DescriptorSet::Implementation*, uint64_t> sRecycledAt;
++
+     // Add (sign +1) or remove (sign -1) a layout's binding counts from a running
+     // per-type total, so available() can read the recycled totals directly rather
+     // than re-walking the recycling list on every call.
+@@ -71,13 +83,17 @@ DescriptorPool::DescriptorPool(Device* device, uint32_t in_maxSets, const Descri
+ 
+ DescriptorPool::~DescriptorPool()
+ {
++    {
++        std::scoped_lock<std::mutex> lock(sRecycleMutex);
++        for (auto& dsi : _recyclingList) sRecycledAt.erase(dsi.get());
++    }
+     if (_descriptorPool)
+     {
+         vkDestroyDescriptorPool(*_device, _descriptorPool, _device->getAllocationCallbacks());
+     }
+ }
+ 
+-ref_ptr<DescriptorSet::Implementation> DescriptorPool::allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout)
++ref_ptr<DescriptorSet::Implementation> DescriptorPool::allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout, uint64_t bindings)
+ {
+     std::scoped_lock<std::mutex> lock(mutex);
+ 
+@@ -86,11 +102,24 @@ ref_ptr<DescriptorSet::Implementation> DescriptorPool::allocateDescriptorSet(Des
+         return {};
+     }
+ 
++    const uint64_t frame = sRecycleFrame.load();
+     for (auto itr = _recyclingList.begin(); itr != _recyclingList.end(); ++itr)
+     {
++        if ((*itr)->_writtenBindings & ~bindings) continue; // would keep images of its last user
+         auto dsi = *itr;
+         if (dsi->_descriptorSetLayout.get() == descriptorSetLayout || compare_value_container(dsi->_descriptorSetLayout->bindings, descriptorSetLayout->bindings) == 0)
+         {
++            if (frame != 0)
++            {
++                std::scoped_lock<std::mutex> recycleLock(sRecycleMutex);
++                auto recycled = sRecycledAt.find(dsi.get());
++                if (recycled != sRecycledAt.end())
++                {
++                    if (frame < recycled->second + sRecycleDelay)
++                        continue; // may still be bound in a frame in flight
++                    sRecycledAt.erase(recycled);
++                }
++            }
+             // swap ownership so that DescriptorSet::Implementation now "has a" reference to this DescriptorPool
+             dsi->_descriptorPool = this;
+             accumulateBindings(_recycledDescriptorPoolSizes, dsi->_descriptorSetLayout, -1);
+@@ -138,15 +167,28 @@ ref_ptr<DescriptorSet::Implementation> DescriptorPool::allocateDescriptorSet(Des
+ 
+ void DescriptorPool::freeDescriptorSet(ref_ptr<DescriptorSet::Implementation> dsi)
+ {
++    // Take the reference to this pool while the mutex is locked. As soon as the set is in _recyclingList another thread
++    // can use it, and would lose its pool. The reference is released after unlocking, because this can delete the pool.
++    ref_ptr<DescriptorPool> reference;
+     {
+-        // swap ownership so that DescriptorSet::Implementation' reference is reset to null and while this DescriptorPool takes a reference to it.
+-        // acquire lock within local scope so that subsequent dsi->_descriptorPool = {} call doesn't unref and (possibly) delete this DescriptorPool while lock still held.
+         std::scoped_lock<std::mutex> lock(mutex);
++        reference.swap(dsi->_descriptorPool);
++        {
++            std::scoped_lock<std::mutex> recycleLock(sRecycleMutex);
++            sRecycledAt[dsi.get()] = sRecycleFrame.load();
++        }
+         _recyclingList.push_back(dsi);
+         ++_availableDescriptorSet;
+         accumulateBindings(_recycledDescriptorPoolSizes, dsi->_descriptorSetLayout, +1);
+     }
+-    dsi->_descriptorPool = {};
++}
++
++namespace vsg
++{
++    void descriptorRecycleAdvanceFrame()
++    {
++        ++sRecycleFrame;
++    }
+ }
+ 
+ bool DescriptorPool::available(uint32_t& numSets, DescriptorPoolSizes& availableDescriptorPoolSizes) const
+diff --git a/src/vsg/vk/DescriptorPools.cpp b/src/vsg/vk/DescriptorPools.cpp
+--- a/src/vsg/vk/DescriptorPools.cpp
++++ b/src/vsg/vk/DescriptorPools.cpp
+@@ -90,9 +90,22 @@ void DescriptorPools::reserve(const ResourceRequirements& requirements)
+     // compute the total available resources
+     uint32_t available_maxSets = 0;
+     DescriptorPoolSizes available_descriptorPoolSizes;
+-    for (auto& descriptorPool : descriptorPools)
++    // Start with the newest pools and stop when they have enough. There can be thousands of pools.
++    auto covered = [&]() {
++        if (available_maxSets < maxSets) return false;
++        for (const auto& [type, descriptorCount] : descriptorPoolSizes)
++        {
++            uint32_t available = 0;
++            for (const auto& dps : available_descriptorPoolSizes)
++                if (dps.type == type) available += dps.descriptorCount;
++            if (available < descriptorCount) return false;
++        }
++        return true;
++    };
++    for (auto itr = descriptorPools.rbegin(); itr != descriptorPools.rend(); ++itr)
+     {
+-        descriptorPool->available(available_maxSets, available_descriptorPoolSizes);
++        (*itr)->available(available_maxSets, available_descriptorPoolSizes);
++        if (covered()) break;
+     }
+ 
+     // compute the additional required resources
+@@ -135,22 +148,29 @@ void DescriptorPools::reserve(const ResourceRequirements& requirements)
+     descriptorPools.push_back(vsg::DescriptorPool::create(device, required_maxSets, required_descriptorPoolSizes));
+ }
+ 
+-ref_ptr<DescriptorSet::Implementation> DescriptorPools::allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout)
++ref_ptr<DescriptorSet::Implementation> DescriptorPools::allocateDescriptorSet(DescriptorSetLayout* descriptorSetLayout, uint64_t bindings)
+ {
+-    for (auto itr = descriptorPools.rbegin(); itr != descriptorPools.rend(); ++itr)
++    // A new pool gets room for more sets of the same kind, otherwise almost every set would need a pool of its own. Old
++    // pools are full, so it's enough to look at the last ones.
++    constexpr uint32_t sNewPoolSets = 64;
++    constexpr size_t sMaxScanPools = 256;
++    size_t scanned = 0;
++    for (auto itr = descriptorPools.rbegin(); itr != descriptorPools.rend() && scanned < sMaxScanPools; ++itr, ++scanned)
+     {
+-        auto dsi = (*itr)->allocateDescriptorSet(descriptorSetLayout);
++        auto dsi = (*itr)->allocateDescriptorSet(descriptorSetLayout, bindings);
+         if (dsi) return dsi;
+     }
+ 
+     DescriptorPoolSizes descriptorPoolSizes;
+     descriptorSetLayout->getDescriptorPoolSizes(descriptorPoolSizes);
++    for (auto& descriptorPoolSize : descriptorPoolSizes)
++        descriptorPoolSize.descriptorCount *= sNewPoolSets;
+ 
+-    uint32_t maxSets = 1;
++    uint32_t maxSets = sNewPoolSets;
+     getDescriptorPoolSizesToUse(maxSets, descriptorPoolSizes);
+ 
+     auto descriptorPool = vsg::DescriptorPool::create(device, maxSets, descriptorPoolSizes);
+-    auto dsi = descriptorPool->allocateDescriptorSet(descriptorSetLayout);
++    auto dsi = descriptorPool->allocateDescriptorSet(descriptorSetLayout, bindings);
+ 
+     descriptorPools.push_back(descriptorPool);
+     return dsi;
+diff --git a/src/vsg/vk/MemoryBufferPools.cpp b/src/vsg/vk/MemoryBufferPools.cpp
+--- a/src/vsg/vk/MemoryBufferPools.cpp
++++ b/src/vsg/vk/MemoryBufferPools.cpp
+@@ -14,10 +14,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ #include <vsg/vk/MemoryBufferPools.h>
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <chrono>
+ 
+ using namespace vsg;
+ 
++namespace
++{
++    // Leaves only the memory types that aren't on the graphics card. Returns false if there are none.
++    bool excludeDeviceLocalTypes(const Device& device, VkMemoryRequirements& memRequirements)
++    {
++        VkPhysicalDeviceMemoryProperties memProperties;
++        vkGetPhysicalDeviceMemoryProperties(*(device.getPhysicalDevice()), &memProperties);
++        for (uint32_t i = 0; i < memProperties.memoryTypeCount; ++i)
++        {
++            if (memProperties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) memRequirements.memoryTypeBits &= ~(1u << i);
++        }
++        return memRequirements.memoryTypeBits != 0;
++    }
++} // namespace
++
+ MemoryBufferPools::MemoryBufferPools(const std::string& in_name, ref_ptr<Device> in_device, const ResourceRequirements& in_resourceRequirements) :
+     name(in_name),
+     device(in_device),
+@@ -95,14 +111,9 @@ ref_ptr<BufferInfo> MemoryBufferPools::reserveBuffer(VkDeviceSize totalSize, VkD
+             }
+         }
+ 
++        // If there isn't enough space on the graphics card, reserveMemory() looks for it in the memory of the computer
+         VkDeviceSize availableMemory = device->availableMemory(memoryPropertiesFlags, allocatedMemoryLimit);
+-        if (totalSize > availableMemory)
+-        {
+-            // info("MemoryBufferPools::reserveBuffer(", totalSize, ") insufficient memory ", availableMemory);
+-            return {};
+-        }
+-
+-        VkDeviceSize deviceSize = std::max(totalSize, std::min(availableMemory, minimumBufferSize));
++        VkDeviceSize deviceSize = std::max(totalSize, totalSize > availableMemory ? minimumBufferSize : std::min(availableMemory, minimumBufferSize));
+ 
+         bufferInfo->buffer = Buffer::create(deviceSize, bufferUsageFlags, sharingMode);
+         bufferInfo->buffer->compile(device);
+@@ -141,96 +152,80 @@ ref_ptr<BufferInfo> MemoryBufferPools::reserveBuffer(VkDeviceSize totalSize, VkD
+     return bufferInfo;
+ }
+ 
+-MemoryBufferPools::DeviceMemoryOffset MemoryBufferPools::reserveMemory(VkMemoryRequirements memRequirements, VkMemoryPropertyFlags memoryPropertiesFlags, void* pNextAllocInfo)
++MemoryBufferPools::DeviceMemoryOffset MemoryBufferPools::reserveMemory(VkMemoryRequirements memRequirements, VkMemoryPropertyFlags memoryPropertiesFlags, void* pNextAllocInfo, bool texture)
+ {
+     VkDeviceSize totalSize = memRequirements.size;
+     // vsg::info("MemoryBufferPools::reserveMemory() ", totalSize, ", device->availableMemory() = ", device->availableMemory());
+ 
+-    std::scoped_lock<std::mutex> lock(_mutex);
+-
+-    ref_ptr<DeviceMemory> deviceMemory;
+-    MemorySlots::OptionalOffset reservedSlot(false, 0);
+-
+     // Pools can hold linear buffers and optimal tiling images side by side, so every slot is aligned
+     // to bufferImageGranularity to satisfy the Vulkan granularity rule for adjacent resources.
+     const VkDeviceSize granularity = device->getPhysicalDevice()->getProperties().limits.bufferImageGranularity;
+     const VkDeviceSize alignment = std::max(memRequirements.alignment, granularity);
+ 
+-    for (auto& memoryPool : memoryPools)
+-    {
+-        // memoryTypeBits and property flags equality guarantees the pool's chosen memory type index
+-        // is also valid for the new resource.
+-        if (memoryPool->getMemoryRequirements().memoryTypeBits == memRequirements.memoryTypeBits &&
+-            memoryPool->getMemoryPropertyFlags() == memoryPropertiesFlags &&
+-            memoryPool->maximumAvailableSpace() >= totalSize)
++    auto reserveFrom = [&](const VkMemoryRequirements& requirements, VkMemoryPropertyFlags propertiesFlags, bool checkBudget) -> DeviceMemoryOffset {
++        std::scoped_lock<std::mutex> lock(_mutex);
++
++        for (auto& memoryPool : memoryPools)
+         {
+-            reservedSlot = memoryPool->reserve(totalSize, alignment);
+-            if (reservedSlot.first)
++            // memoryTypeBits and property flags equality guarantees the pool's chosen memory type index
++            // is also valid for the new resource.
++            if (memoryPool->getMemoryRequirements().memoryTypeBits == requirements.memoryTypeBits &&
++                memoryPool->getMemoryPropertyFlags() == propertiesFlags &&
++                memoryPool->maximumAvailableSpace() >= totalSize)
+             {
+-                deviceMemory = memoryPool;
+-                break;
++                auto reservedSlot = memoryPool->reserve(totalSize, alignment);
++                if (reservedSlot.first) return DeviceMemoryOffset(memoryPool, reservedSlot.second);
+             }
+         }
+-    }
+-
+-    if (!deviceMemory)
+-    {
+ 
+-        VkDeviceSize availableMemory = device->availableMemory(memoryPropertiesFlags, allocatedMemoryLimit);
+-        if (totalSize > availableMemory)
++        VkDeviceSize deviceSize = std::max(totalSize, minimumDeviceMemorySize);
++        if (checkBudget)
+         {
+-            debug("MemoryBufferPools::reserveBuffer(", totalSize, ") insufficient memory ", availableMemory);
+-            return {};
++            VkDeviceSize availableMemory = device->availableMemory(propertiesFlags, texture ? textureMemoryLimit : allocatedMemoryLimit);
++            if (totalSize > availableMemory) return {};
++
++            deviceSize = std::max(totalSize, std::min(availableMemory, minimumDeviceMemorySize));
+         }
+ 
+-        VkDeviceSize deviceSize = std::max(totalSize, std::min(availableMemory, minimumDeviceMemorySize));
++        // Allocate a pool sized block so subsequent resources suballocate from it rather than
++        // each getting a dedicated vkAllocateMemory. Explicit dedicated allocations
++        // (pNextAllocInfo) must keep their exact size.
++        VkMemoryRequirements poolRequirements = requirements;
++        if (!pNextAllocInfo) poolRequirements.size = deviceSize;
+ 
+-        if (deviceSize <= availableMemory)
++        ref_ptr<DeviceMemory> deviceMemory;
++        try
+         {
+-            // Allocate a pool sized block so subsequent resources suballocate from it rather than
+-            // each getting a dedicated vkAllocateMemory. Explicit dedicated allocations
+-            // (pNextAllocInfo) must keep their exact size.
+-            VkMemoryRequirements poolRequirements = memRequirements;
+-            if (!pNextAllocInfo) poolRequirements.size = deviceSize;
+-
+-            try
+-            {
+-                deviceMemory = vsg::DeviceMemory::create(device, poolRequirements, memoryPropertiesFlags, pNextAllocInfo);
+-            }
+-            catch (...)
+-            {
+-                // info("Could not allocate vsg::DeviceMemory(..) memRequirements.size = ", memRequirements.size);
+-            }
+-
+-            if (deviceMemory)
+-            {
+-                reservedSlot = deviceMemory->reserve(totalSize, alignment);
+-                // if (!deviceMemory->full())
+-                {
+-                    //debug("  inserting DeviceMemory into memoryPool ", deviceMemory.get());
+-                    memoryPools.push_back(deviceMemory);
+-                }
+-            }
++            deviceMemory = DeviceMemory::create(device, poolRequirements, propertiesFlags, pNextAllocInfo);
+         }
+-
+-        // vsg::info(" MemoryBufferPools::reserveMemory(totalSize = ", totalSize, " availableSpace = ", availableSpace, ") deviceMemory = ", deviceMemory);
+-
+-#if 0
+-        else if (throwOutOfDeviceMemoryException)
++        catch (...)
+         {
+-            throw vsg::Exception{"MemoryBufferPools::reserve() out of memory", VK_ERROR_OUT_OF_DEVICE_MEMORY};
++            return {};
+         }
+-#endif
+-    }
+ 
+-    if (!reservedSlot.first)
++        auto reservedSlot = deviceMemory->reserve(totalSize, alignment);
++        memoryPools.push_back(deviceMemory);
++        return reservedSlot.first ? DeviceMemoryOffset(deviceMemory, reservedSlot.second) : DeviceMemoryOffset{};
++    };
++
++    auto reserved = reserveFrom(memRequirements, memoryPropertiesFlags, true);
++    if (!reserved.first && releaseUnusedPools() > 0) reserved = reserveFrom(memRequirements, memoryPropertiesFlags, true);
++
++    // The graphics card is full. An OpenGL driver would go on with the memory of the computer, in Vulkan the application has to do that.
++    VkMemoryRequirements hostRequirements = memRequirements;
++    if (!reserved.first && memoryPropertiesFlags == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && excludeDeviceLocalTypes(*device, hostRequirements))
+     {
+-        debug("MemoryBufferPools::reserveMemory(", totalSize, ") failed, insufficient memory available.");
+-        return {};
++        static std::atomic_flag reported = ATOMIC_FLAG_INIT;
++        if (!reported.test_and_set()) warn("The memory of the graphics card is full, using the memory of the computer as well. This can be slow.");
++
++        reserved = reserveFrom(hostRequirements, 0, false);
+     }
+ 
+-    //debug("MemoryBufferPools::reserveMemory() allocated DeviceMemoryOffset(", deviceMemory, ", ", reservedSlot.second, ")");
+-    return MemoryBufferPools::DeviceMemoryOffset(deviceMemory, reservedSlot.second);
++    // The budget is only a recommendation
++    if (!reserved.first) reserved = reserveFrom(memRequirements, memoryPropertiesFlags, false);
++
++    if (!reserved.first) debug("MemoryBufferPools::reserveMemory(", totalSize, ") failed, insufficient memory available.");
++    return reserved;
+ }
+ 
+ VkResult MemoryBufferPools::reserve(const BufferInfoList& bufferInfos, VkDeviceSize alignment, VkBufferUsageFlags bufferUsageFlags, VkSharingMode sharingMode, VkMemoryPropertyFlags memoryProperties)
+@@ -354,10 +349,11 @@ VkDeviceSize MemoryBufferPools::releaseUnusedPools()
+     std::scoped_lock<std::mutex> lock(_mutex);
+ 
+     // release empty Buffers first so their DeviceMemory slots are returned before the memory pools are checked
++    // (the reference count is checked first because it's much faster than adding up all the slots)
+     for (auto itr = bufferPools.begin(); itr != bufferPools.end();)
+     {
+         auto& buffer = *itr;
+-        if (buffer->totalReservedSize() == 0 && buffer->referenceCount() == 1)
++        if (buffer->referenceCount() == 1 && buffer->totalReservedSize() == 0)
+         {
+             itr = bufferPools.erase(itr);
+         }
+@@ -371,7 +367,7 @@ VkDeviceSize MemoryBufferPools::releaseUnusedPools()
+     for (auto itr = memoryPools.begin(); itr != memoryPools.end();)
+     {
+         auto& memoryPool = *itr;
+-        if (memoryPool->totalReservedSize() == 0 && memoryPool->referenceCount() == 1)
++        if (memoryPool->referenceCount() == 1 && memoryPool->totalReservedSize() == 0)
+         {
+             totalReleased += memoryPool->totalMemorySize();
+             itr = memoryPools.erase(itr);
+diff --git a/src/vsg/vk/Swapchain.cpp b/src/vsg/vk/Swapchain.cpp
+--- a/src/vsg/vk/Swapchain.cpp
++++ b/src/vsg/vk/Swapchain.cpp
+@@ -21,6 +21,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
+ 
+ using namespace vsg;
+ 
++namespace vsg
++{
++    // For NVIDIA Reflex, TES3MP sets both: pNext of VkSwapchainCreateInfoKHR, and a function that is called before a
++    // swapchain gets destroyed. No thread may still wait for it then.
++    const void* tes3mpSwapchainCreateNext = nullptr;
++    void (*tes3mpSwapchainDestroyHook)(VkSwapchainKHR swapchain) = nullptr;
++}
++
+ SwapChainSupportDetails vsg::querySwapChainSupport(VkPhysicalDevice device, VkSurfaceKHR surface)
+ {
+     SwapChainSupportDetails details;
+@@ -216,7 +224,7 @@ Swapchain::Swapchain(PhysicalDevice* physicalDevice, Device* device, Surface* su
+         createInfo.oldSwapchain = *(oldSwapchain);
+     }
+ 
+-    createInfo.pNext = nullptr;
++    createInfo.pNext = tes3mpSwapchainCreateNext;
+ 
+     VkSwapchainKHR swapchain;
+     VkResult result = vkCreateSwapchainKHR(*device, &createInfo, _device->getAllocationCallbacks(), &swapchain);
+@@ -259,6 +267,8 @@ Swapchain::~Swapchain()
+ 
+     if (_swapchain)
+     {
++        if (tes3mpSwapchainDestroyHook)
++            tes3mpSwapchainDestroyHook(_swapchain);
+         debug("Calling vkDestroySwapchainKHR(..)");
+         vkDestroySwapchainKHR(*_device, _swapchain, _device->getAllocationCallbacks());
+     }

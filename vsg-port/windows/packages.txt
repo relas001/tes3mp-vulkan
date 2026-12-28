@@ -1,0 +1,46 @@
+# What download.sh fetches for the Windows build: SHA-256 and address
+
+# MSYS2: headers and runtime
+7eafdb083e78f8d6be90016e0012b6e69cd93705d8e8d99b8e397a2bf3c8cda4 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-headers-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst
+01823a5b045e2da8468fd79b0a912d345c63ba7d2b0c3f325df19da3c1194e0f https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-crt-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst
+261378f3d8b0bd4bb8f9c876db06af3610b3180dd003b95709640a5c2f3d83e3 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-winpthreads-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst
+00689f7a4c6819bff9c65c994c66edbc3642d0315d8e174281f5876b00639450 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libc%2B%2B-23.1.8-1-any.pkg.tar.zst
+4a5930642e2763b04c2d217d2c65fd07cf803ea5e99c4c190a7f73ecc14bc7c1 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libc%2B%2B-runtime-23.1.8-1-any.pkg.tar.zst
+8d4c687167cb1d9662b8c8e86e927c832204fe634a5af588645a790065c7970b https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libunwind-23.1.8-1-any.pkg.tar.zst
+3b0b9627ae956ff11a58e331eac220806cdee77f8f7e0b73f0f6b913b8838d17 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-compiler-rt-23.1.8-1-any.pkg.tar.zst
+
+# MSYS2: libraries of the client
+f2e1313402e05d70447989764a0e485444378877b06e6aed8c0862fdd56928df https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-boost-1.93.0-2-any.pkg.tar.zst
+94352b4bf03d4e5032ac6421325db02c2a4c983eaa92c2973ebe36fa8407c2f9 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-OpenSceneGraph-3.6.5-53-any.pkg.tar.zst
+21ac02b95333e1889a00c1f6d2c0d6c51cc67b505e3a78d217daa0d35aa1dcdc https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-openal-1.25.2-1-any.pkg.tar.zst
+8ed71c4dd4d7b1f99b53ed2c3cf29516a7f0a60006c9d28b0af3e10f8a2c0c3f https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-freetype-2.15.0-1-any.pkg.tar.zst
+7383577236d7189df71eb404bd378146b84ea2a41b45a4c0b95a674680be0bc8 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-harfbuzz-15.2.0-3-any.pkg.tar.zst
+82f0f2814b3c3465979d52096cdbd399e9f5def79c1601fd87a4962b7e962a12 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-brotli-1.2.1-2-any.pkg.tar.zst
+bee14f4d52c1d58b59a17eb8953f1f4361689798d15709966a3d35ef7ce52dcf https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-bzip2-1.0.8-4-any.pkg.tar.zst
+eea741fa4751aed64b8b2b45aec8b6107b2ef11c43293c2d326924fee82f07b2 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libpng-1.6.59-2-any.pkg.tar.zst
+7aa94952f051c8fc18af1d0eb893f29935fba83fc9f1a5dc7714e77ad64dac0d https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-zlib-1.4-3-any.pkg.tar.zst
+b154f4c7a86768888ef3f8e14326a5b3577dd6ca57af3420f27815f6a2028bed https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libjpeg-turbo-3.2.2-1-any.pkg.tar.zst
+b4af5d5708ba219f52a310e58f438861ed2cac0d989a83abc1e81c509e0a32c1 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-glslang-16.7.0-1-any.pkg.tar.zst
+0d2001fb1f5563fbd1b1c0282527f6f1c2b6046e379e9df15009914bd28e641b https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-spirv-tools-3~1.4.370.0-1-any.pkg.tar.zst
+3280a9664681d523bc884ed049481c4c4b802cb4740ead41bb70fcbbb555c2f0 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-vulkan-loader-1~1.4.370.0-1-any.pkg.tar.zst
+41d92a60b2773ac51eab5ec7370fe7840811be1efe26c41481bb3c6d773f0830 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-lz4-1.11.1-3-any.pkg.tar.zst
+0003479a7aae2f2fb96b552eed266a0c68fa535af4594ccc82ea2f7f380b3f83 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-xz-5.8.5-1-any.pkg.tar.zst
+2b277df2602e6e862800c261b0bc7fd479b00cc51e20bb2123191536ab10605e https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-zstd-1.6.0-1-any.pkg.tar.zst
+8d16ca846553838f36ea4098dc543e0261bc248f77228d6765f3419a2dfd48da https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libiconv-1.19.1-1-any.pkg.tar.zst
+390e2e4cfc8ddc7b787e28ae7a5967ccf2bfc208905f9a2927bd45db34499c0d https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-qt5-base-5.15.19%2Bkde%2Br96-4-any.pkg.tar.zst
+bfa21419a813e5fdee999b2880f404642ca2df329fc546ce3865a9953dd4f96e https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-icu-79.1-1-any.pkg.tar.zst
+5a18722c26a3b6ec4a133b9df8501c334acce02817023492ce2f653dc84f1fe7 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-pcre2-10.50-2-any.pkg.tar.zst
+869db033159c2e2acd6248dffbefe714e38e51d3ccbfaaad96131f69b3e4b442 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-double-conversion-3.4.0-1-any.pkg.tar.zst
+1caeb679b3569aee51ec3990a67d6bd22096361bdb8aaa162d8cc74903d61971 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-md4c-0.6.0-1-any.pkg.tar.zst
+1219e0ecb6af88c2464d4e69771f762bac9b938f2ae48499b5ec623d4ed496d6 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-glib2-2.90.3-1-any.pkg.tar.zst
+1933e839670e5c94084c2f7ec7a9c1a6c47c3cac5992a610d2dd2af0a006ad3e https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-graphite2-1.3.15-1-any.pkg.tar.zst
+6f22a64727816c9d9c8289bac9493a3c50691da678de22489d0545114568bb90 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-gettext-runtime-1.0-1-any.pkg.tar.zst
+854c20a5567c631a2b8535e4cadef0a34ac2e7cd01e71dcc3101eec7f915f5ad https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libffi-3.8.3-1-any.pkg.tar.zst
+0977e0f96bf9d7fb60f5ba5899e56aa4b22128da83ac9b869fe8ce8edfa63cc0 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-fmt-12.2.1-1-any.pkg.tar.zst
+46ae39f5b08dfb06045d2a03f89e1ac76216a2809af4e45d18146094a01dd258 https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libmysofa-1.3.5-1-any.pkg.tar.zst
+
+# The original SDL2, because SDL2 in MSYS2 is only a layer on top of SDL3
+83a5d74012311edc3c0d40ea6faecbe57ad692aa033fa5dc273cc937e3938ff2 https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.tar.gz
+
+# FFmpeg is built without everything that the client doesn't need
+1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433 https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
