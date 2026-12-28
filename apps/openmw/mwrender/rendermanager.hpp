@@ -427,6 +427,7 @@ namespace MWRender
 
         float mNearClip;
         float mViewDistance;
+        vsg::ivec4 mTerrainGrid; // cells with ground at any distance
         std::optional<float> mFieldOfViewOverride;
         float mFieldOfView;
         bool mWireframe = false;

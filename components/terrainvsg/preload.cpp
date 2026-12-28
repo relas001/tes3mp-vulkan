@@ -68,7 +68,7 @@ namespace TerrainVsg
                 mOperation = new vsgUtil::OperationFunc( [this, positions]() {
                     for (size_t i = 0; i < positions.size(); ++i)
                     {
-                        auto compile = mTerrain->updateView(*mViews[i], positions[i].first, positions[i].second, true);
+                        auto compile = mTerrain->updateView(*mViews[i], positions[i].first, positions[i].second, {}, true);
                         if (compile)
                             compile->compile();
                         //if(lastCompile->done())

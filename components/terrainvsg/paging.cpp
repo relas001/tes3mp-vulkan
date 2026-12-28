@@ -48,21 +48,22 @@ namespace TerrainVsg
         return vsg::ref_ptr{ new vsgUtil::CompileOp(view.rootNode, mCompile, [&view]() { view.clear(); }) };
     }
 
-    bool Paging::isOutdated(const View& v, const vsg::dvec3& viewPoint, float viewDistance) const
+    bool Paging::isOutdated(const View& v, const vsg::dvec3& viewPoint, float viewDistance, const vsg::ivec4& grid) const
     {
         const ViewData& view = static_cast<const ViewData&>(v);
-        return vsg::length2(view.viewPoint - viewPoint) > View::sqrReuseDistance || view.viewDistance != viewDistance;
+        return vsg::length2(view.viewPoint - viewPoint) > View::sqrReuseDistance || view.viewDistance != viewDistance || view.grid != grid;
     }
 
-    vsg::ref_ptr<vsgUtil::CompileOp> Paging::updateView(View& v, const vsg::dvec3& viewPoint, float viewDistance, bool preload) const
+    vsg::ref_ptr<vsgUtil::CompileOp> Paging::updateView(View& v, const vsg::dvec3& viewPoint, float viewDistance, const vsg::ivec4& grid, bool preload) const
     {
         ViewData& view = static_cast<ViewData&>(v);
 
-        if (isOutdated(view, viewPoint, viewDistance))
+        if (isOutdated(view, viewPoint, viewDistance, grid))
         {
             view.reset();
             view.viewPoint = viewPoint;
             view.viewDistance = viewDistance;
+            view.grid = grid;
 
             const double cellWorldSize = mStorage->cellWorldSize;
             vsg::dvec2 viewCell = vsgUtil::toVec2(viewPoint) / cellWorldSize;
@@ -77,10 +78,21 @@ namespace TerrainVsg
             int maxX = std::ceil((viewCell.x+cellViewDistanceLoad)/batchSize);
             int minY = std::floor((viewCell.y-cellViewDistanceLoad)/batchSize);
             int maxY = std::ceil((viewCell.y+cellViewDistanceLoad)/batchSize);
+            if (grid.x < grid.z && grid.y < grid.w)
+            {
+                minX = std::min<int>(minX, std::floor(double(grid.x)/batchSize));
+                maxX = std::max<int>(maxX, std::ceil(double(grid.z)/batchSize));
+                minY = std::min<int>(minY, std::floor(double(grid.y)/batchSize));
+                maxY = std::max<int>(maxY, std::ceil(double(grid.w)/batchSize));
+            }
+            auto isInGrid = [&grid](const Bounds& bounds) {
+                const vsg::vec2 max = bounds.max();
+                return bounds.min.x < grid.z && max.x > grid.x && bounds.min.y < grid.w && max.y > grid.y;
+            };
 
-            std::function<void(const Bounds& bounds)> traverse = [this, &view, viewCell, cellViewDistanceLoad, &traverse](const Bounds& bounds) {
+            std::function<void(const Bounds& bounds)> traverse = [this, &view, viewCell, cellViewDistanceLoad, &isInGrid, &traverse](const Bounds& bounds) {
                 float cellDist = distance(bounds, viewCell);
-                if (cellDist > cellViewDistanceLoad)
+                if (cellDist > cellViewDistanceLoad && !isInGrid(bounds))
                     return;
                 if (isSufficientDetail(bounds.size, cellDist, lodFactor))
                 {

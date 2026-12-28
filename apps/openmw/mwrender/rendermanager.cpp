@@ -1060,7 +1060,7 @@ namespace MWRender
 
     void RenderManager::updateTerrain(const vsg::dvec3& pos)
     {
-        if (auto compile = mTerrain->updateView(*mTerrainView, pos, mViewDistance))
+        if (auto compile = mTerrain->updateView(*mTerrainView, pos, mViewDistance, mTerrainGrid))
             compile->compile();
     }
 
@@ -1357,7 +1357,8 @@ namespace MWRender
                 applyTonemapSettings(*sPostProcessor);
             }
         }
-        if (mRenderModes[Render_Terrain] && mTerrain->isOutdated(*mTerrainView, mRecordViewMatrix->eye, mViewDistance))
+        if (mRenderModes[Render_Terrain]
+            && mTerrain->isOutdated(*mTerrainView, mRecordViewMatrix->eye, mViewDistance, mTerrainGrid))
         {
             // The view reaches further than needed. If another thread is compiling, it can change in the next frame.
             if (const auto lock = mCompileContext->tryLock())
@@ -1767,7 +1768,7 @@ namespace MWRender
         for (int i = 0; i < maxPasses; ++i)
         {
             auto compile = mTerrain->updateView(
-                *mTerrainView, vsg::dvec3(pos.x(), pos.y(), pos.z()), mViewDistance);
+                *mTerrainView, vsg::dvec3(pos.x(), pos.y(), pos.z()), mViewDistance, mTerrainGrid);
             if (!compile)
                 break;
             compile->compile();
@@ -2288,6 +2289,10 @@ namespace MWRender
         // Loaded cells don't use paging, so the list stays empty. The distant objects have to know the grid though.
         if (sObjectPaging)
             sObjectPaging->setActiveGrid(activeGrid.x(), activeGrid.y(), activeGrid.z(), activeGrid.w());
+        // The far plane is flat, so more ground is visible at the edges of the screen than within the viewing distance.
+        // That's why loaded cells always show all of it. Radial fog hides everything behind the viewing distance.
+        if (!Settings::Manager::getBool("radial fog", "Shaders"))
+            mTerrainGrid.set(activeGrid.x(), activeGrid.y(), activeGrid.z(), activeGrid.w());
     }
 
     void RenderManager::updateExtents(uint32_t w, uint32_t h)

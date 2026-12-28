@@ -4,6 +4,7 @@
 #include <vector>
 #include <compare>
 
+#include <vsg/maths/vec4.h>
 #include <vsg/nodes/Group.h>
 
 #include "view.hpp"
@@ -77,6 +78,7 @@ namespace TerrainVsg
 
         vsg::dvec3 viewPoint;
         float viewDistance = 0;
+        vsg::ivec4 grid;
 
         /// Indicates at least one chunk of mEntries has changed.
         // @note Such changes may necessitate a revalidation of cached nodes elsewhere depending

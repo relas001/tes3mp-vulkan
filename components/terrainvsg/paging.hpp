@@ -5,6 +5,7 @@
 #include <memory>
 
 #include <vsg/io/Options.h>
+#include <vsg/maths/vec4.h>
 #include <vsg/state/Sampler.h>
 
 #include <components/vsgutil/arraytexture.hpp>
@@ -41,11 +42,12 @@ namespace TerrainVsg
         // Return a CompileOp that can be run straight away, or added to an OperationThread if care is taken to avoid data races.
         vsg::ref_ptr<vsgUtil::CompileOp> updateViewForCell(View& v, const vsg::ivec2& cell, float referenceViewDistance) const;
         // True if updateView() would change the view
-        bool isOutdated(const View& view, const vsg::dvec3& viewPoint, float viewDistance) const;
+        bool isOutdated(const View& view, const vsg::dvec3& viewPoint, float viewDistance, const vsg::ivec4& grid) const;
 
         // Fill in view with LOD for specified view point and distance.
+        // The cells of the grid (x, y of the first cell and x, y after the last one) are filled in at any distance.
         // Return a CompileOp that can be run straight away, or added to an OperationThread if care is taken to avoid data races.
-        vsg::ref_ptr<vsgUtil::CompileOp> updateView(View& view, const vsg::dvec3& viewPoint, float viewDistance, bool preload=false) const;
+        vsg::ref_ptr<vsgUtil::CompileOp> updateView(View& view, const vsg::dvec3& viewPoint, float viewDistance, const vsg::ivec4& grid, bool preload=false) const;
         void clearView(View& view) const;
 
         // Calls the function for all parts of the view with ground below the given height, with their corners in world
