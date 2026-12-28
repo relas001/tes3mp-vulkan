@@ -27,6 +27,8 @@ The folder `build` also contains the resources, so the client works right from t
 
 `cmake --build build --target tes3mp-server` builds the server.
 
+The build uses all processor cores. If the memory isn't enough for that, let it compile fewer files at once, for example with `cmake --build build --target tes3mp -j 4`. For the libraries it's `JOBS=4 vsg-port/build-deps.sh`. The same goes for Windows.
+
 The launcher, the installation wizard and the server list are turned off in `configure.sh`, because they need Qt 5 and the wizard also needs unshield (`qt5-base` and `unshield` in Arch Linux). To build them too:
 
     vsg-port/configure.sh -DBUILD_LAUNCHER=ON -DBUILD_WIZARD=ON -DBUILD_MWINIIMPORTER=ON -DBUILD_BROWSER=ON
