@@ -110,7 +110,7 @@ Credits
 * The developers of vsgopenmw
 * Robert Osfield and the contributors of VulkanSceneGraph
 * Arseny Kapoulkine for [meshoptimizer](https://github.com/zeux/meshoptimizer)
-* AMD for [FidelityFX](https://gpuopen.com/fidelityfx/), the scaling and the sharpening come from there
+* AMD for FidelityFX [FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) and [CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS), the scaling and the sharpening come from there
 
 The AI tool Claude was used in the work on this version.
 
