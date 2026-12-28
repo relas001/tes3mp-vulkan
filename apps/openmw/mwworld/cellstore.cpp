@@ -394,29 +394,83 @@ namespace MWWorld
     /*
         Start of tes3mp addition
 
-        Make it possible to clear the moves to other cells tracked for objects, allowing for
-        on-the-fly cell resets that don't cause crashes
+        Take the place of the former CellStore of a cell that is being reset
     */
-    void CellStore::clearMovesToCells()
+    void CellStore::replace(CellStore& former)
     {
-        MWBase::World* world = MWBase::Environment::get().getWorld();
-
-        for (auto &reference : mMovedHere)
+        // Only deleted objects of other cells are left here
+        for (const auto& [base, originalCell] : former.mMovedHere)
         {
-            MWWorld::CellStore *otherCell = reference.second;
+            originalCell->mMovedToAnotherCell.erase(base);
+            originalCell->updateMergedRefs();
+        }
+        former.mMovedHere.clear();
 
-            otherCell->mMovedToAnotherCell.erase(reference.first);
+        // Something of this cell that has been deleted elsewhere comes back with the reset
+        MovedRefTracker& moved = former.mMovedToAnotherCell;
+        for (auto it = moved.begin(); it != moved.end();)
+        {
+            if (!it->first->mData.isDeleted())
+            {
+                ++it;
+                continue;
+            }
+            it->second->mMovedHere.erase(it->first);
+            it->second->updateMergedRefs();
+            it = moved.erase(it);
         }
 
-        for (auto &reference : mMovedToAnotherCell)
-        {
-            MWWorld::CellStore *otherCell = reference.second;
-            
-            otherCell->mMovedHere.erase(reference.first);
-        }
+        if (!moved.empty())
+            load();
 
-        mMovedHere.empty();
-        mMovedToAnotherCell.empty();
+        // The list nodes themselves change their owner, so every Ptr to a moved object stays valid
+        const auto takeOver = [&moved] (auto& list, auto& formerList)
+        {
+            for (auto it = formerList.mList.begin(); it != formerList.mList.end();)
+            {
+                const auto object = it++;
+                if (moved.count(&*object) == 0)
+                {
+                    object->mData.setCount(0);
+                    continue;
+                }
+                if (object->mRef.hasContentFile())
+                    list.remove(object->mRef.getRefNum());
+                list.mList.splice(list.mList.end(), formerList.mList, object);
+            }
+        };
+
+        takeOver(mActivators, former.mActivators);
+        takeOver(mPotions, former.mPotions);
+        takeOver(mAppas, former.mAppas);
+        takeOver(mArmors, former.mArmors);
+        takeOver(mBooks, former.mBooks);
+        takeOver(mClothes, former.mClothes);
+        takeOver(mContainers, former.mContainers);
+        takeOver(mDoors, former.mDoors);
+        takeOver(mIngreds, former.mIngreds);
+        takeOver(mItemLists, former.mItemLists);
+        takeOver(mLights, former.mLights);
+        takeOver(mLockpicks, former.mLockpicks);
+        takeOver(mMiscItems, former.mMiscItems);
+        takeOver(mProbes, former.mProbes);
+        takeOver(mRepairs, former.mRepairs);
+        takeOver(mStatics, former.mStatics);
+        takeOver(mWeapons, former.mWeapons);
+        takeOver(mBodyParts, former.mBodyParts);
+        takeOver(mCreatures, former.mCreatures);
+        takeOver(mNpcs, former.mNpcs);
+        takeOver(mCreatureLists, former.mCreatureLists);
+        former.mMergedRefs.clear();
+
+        if (moved.empty())
+            return;
+
+        for (const auto& [base, cell] : moved)
+            cell->mMovedHere[base] = this;
+        mMovedToAnotherCell.swap(moved);
+        mHasState = true;
+        updateMergedRefs();
     }
     /*
         End of tes3mp addition
@@ -489,6 +543,20 @@ namespace MWWorld
 
         return false;
     }
+
+    /*
+        Start of tes3mp addition
+
+        Get the cell that an object has been moved here from
+    */
+    CellStore *CellStore::getOriginalCell(const MWWorld::Ptr& ptr) const
+    {
+        const auto found = mMovedHere.find(ptr.getBase());
+        return found != mMovedHere.end() ? found->second : nullptr;
+    }
+    /*
+        End of tes3mp addition
+    */
 
     CellStore::CellStore (const ESM::Cell *cell, const MWWorld::ESMStore& esmStore, std::vector<ESM::ESMReader>& readerList)
         : mStore(esmStore), mReader(readerList), mCell (cell), mState (State_Unloaded), mHasState (false), mLastRespawn(0,0), mRechargingItemsUpToDate(false)

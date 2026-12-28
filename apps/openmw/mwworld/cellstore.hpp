@@ -197,10 +197,10 @@ namespace MWWorld
             /*
                 Start of tes3mp addition
 
-                Make it possible to clear the moves to other cells tracked for objects, allowing for
-                on-the-fly cell resets that don't cause crashes
+                Take the place of the former CellStore of a cell that is being reset. Objects of this cell that are
+                in another cell stay there and belong to this CellStore from now on, all others are marked as deleted.
             */
-            void clearMovesToCells();
+            void replace(CellStore& former);
             /*
                 End of tes3mp addition
             */
@@ -320,6 +320,16 @@ namespace MWWorld
             float getWaterLevel() const;
 
             bool movedHere(const MWWorld::Ptr& ptr) const;
+
+            /*
+                Start of tes3mp addition
+
+                Get the cell that an object has been moved here from
+            */
+            CellStore *getOriginalCell(const MWWorld::Ptr& ptr) const;
+            /*
+                End of tes3mp addition
+            */
 
             void setWaterLevel (float level);
 

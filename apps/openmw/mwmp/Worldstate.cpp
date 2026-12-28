@@ -19,6 +19,23 @@
 
 using namespace mwmp;
 
+namespace
+{
+    // Close the windows about a character or an object in the world, starting with those that are opened from another one
+    void closeWorldWindows()
+    {
+        MWBase::WindowManager* windowManager = MWBase::Environment::get().getWindowManager();
+
+        for (MWGui::GuiMode mode : { MWGui::GM_Book, MWGui::GM_Scroll, MWGui::GM_Barter, MWGui::GM_SpellBuying,
+            MWGui::GM_Travel, MWGui::GM_SpellCreation, MWGui::GM_Enchanting, MWGui::GM_Training, MWGui::GM_MerchantRepair,
+            MWGui::GM_Companion, MWGui::GM_Container, MWGui::GM_Dialogue })
+        {
+            if (windowManager->containsMode(mode))
+                windowManager->removeGuiMode(mode);
+        }
+    }
+}
+
 Worldstate::Worldstate()
 {
     hasPlayerCollision = true;
@@ -480,7 +497,6 @@ void Worldstate::resetCells(std::vector<ESM::Cell>* cells)
     bool haveUnloadedActiveCells = false;
     ESM::Cell playerCell = *world->getPlayerPtr().getCell()->getCell();
     ESM::Position playerPos = world->getPlayerPtr().getRefData().getPosition();
-    std::vector<RakNet::RakNetGUID> playersInCell;
 
     for (auto cell : *cells)
     {
@@ -488,18 +504,7 @@ void Worldstate::resetCells(std::vector<ESM::Cell>* cells)
         {
             if (world->isCellActive(cell))
             {
-                playersInCell = mwmp::PlayerList::getPlayersInCell(cell);
-
-                // If there are any DedicatedPlayers in this cell, also move them to the temporary holding interior cell
-                if (!playersInCell.empty())
-                {
-                    for (RakNet::RakNetGUID otherGuid : playersInCell)
-                    {
-                        DedicatedPlayer* dedicatedPlayer = mwmp::PlayerList::getPlayer(otherGuid);
-                        dedicatedPlayer->cell = *world->getInterior(RecordHelper::getPlaceholderInteriorCellName())->getCell();
-                        dedicatedPlayer->setCell();
-                    }
-                }
+                closeWorldWindows();
 
                 // Change to temporary holding interior cell
                 world->changeToInteriorCell(RecordHelper::getPlaceholderInteriorCellName(), playerPos, true, true);
@@ -512,13 +517,6 @@ void Worldstate::resetCells(std::vector<ESM::Cell>* cells)
         }
 
         world->clearCellStore(cell);
-
-        for (RakNet::RakNetGUID otherGuid : playersInCell)
-        {
-            DedicatedPlayer* dedicatedPlayer = mwmp::PlayerList::getPlayer(otherGuid);
-            dedicatedPlayer->cell = cell;
-            dedicatedPlayer->setCell();
-        }
     }
 
     // Move the player from their temporary holding cell to their previous cell

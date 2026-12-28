@@ -355,8 +355,8 @@ void RecordHelper::overrideRecord(const mwmp::CellRecord& record)
         recordData.mCellId.mWorldspace = Misc::StringUtils::lowerCase(recordData.mName);
 
         world->unloadCell(recordData);
-        world->clearCellStore(recordData);
         world->getModifiableStore().overrideRecord(recordData);
+        world->clearCellStore(recordData);
     }
     else if (doesRecordIdExist<ESM::Cell>(record.baseId))
     {
@@ -366,8 +366,8 @@ void RecordHelper::overrideRecord(const mwmp::CellRecord& record)
         finalData.mCellId.mWorldspace = Misc::StringUtils::lowerCase(recordData.mName);
 
         world->unloadCell(finalData);
-        world->clearCellStore(finalData);
         world->getModifiableStore().overrideRecord(finalData);
+        world->clearCellStore(finalData);
 
         // Create a Pathgrid record for this new Cell based on the base Cell's Pathgrid
         // Note: This has to be done after the new Cell has been created so the Pathgrid override

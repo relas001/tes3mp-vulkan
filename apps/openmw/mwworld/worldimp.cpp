@@ -42,6 +42,7 @@
 #include <components/esm/esmwriter.hpp>
 #include <components/esm/cellid.hpp>
 #include <components/esm/cellref.hpp>
+#include <components/esm/objectstate.hpp>
 
 #include <components/misc/constants.hpp>
 #include <components/misc/resourcehelpers.hpp>
@@ -3156,11 +3157,54 @@ namespace MWWorld
     void World::clearCellStore(const ESM::Cell& cell)
     {
         mwmp::CellController* cellController = mwmp::Main::get().getCellController();
-        MWWorld::CellStore *cellStore = cellController->getCellStore(cell);
+        CellStore* former = cellController->getCellStore(cell);
 
-        if (cellStore != nullptr)
-            cellStore->clearMovesToCells();
+        if (former == nullptr)
+            return;
+
+        // A cell that the player has just left keeps its actors until the next frame
+        cellController->uninitializeCell(cell);
+
+        std::vector<mwmp::DedicatedPlayer*> players;
+        std::vector<Ptr> visitors;
+        former->forEach([&] (const Ptr& ptr)
+        {
+            if (mwmp::PlayerList::isDedicatedPlayer(ptr))
+                players.push_back(mwmp::PlayerList::getPlayer(ptr));
+            else if (former->movedHere(ptr) && !ptr.getRefData().isDeleted())
+                visitors.push_back(ptr);
+            return true;
+        });
+
+        // The other players in this cell wait in the placeholder interior
+        CellStore* placeholder = players.empty() ? nullptr : getInterior(RecordHelper::getPlaceholderInteriorCellName());
+        for (mwmp::DedicatedPlayer* player : players)
+            player->setPtr(former->moveTo(player->getPtr(), placeholder));
+
+        // The server has forgotten what has come here from other cells. So an object of the content files is back in its
+        // own cell and in its original state, and one that the server has created is gone.
+        for (const Ptr& ptr : visitors)
+        {
+            if (!ptr.getCellRef().hasContentFile())
+            {
+                deleteObject(ptr);
+                continue;
+            }
+
+            ESM::ObjectState state;
+            ptr.getCellRef().writeState(state);
+            ptr.getRefData() = RefData(state.mRef);
+
+            const ESM::Position position = ptr.getRefData().getPosition();
+            moveObject(ptr, former->getOriginalCell(ptr), position.pos[0], position.pos[1], position.pos[2]);
+        }
+
         mCells.clear(cell);
+        CellStore* cellStore = cellController->getCellStore(cell);
+        cellStore->replace(*former);
+
+        for (mwmp::DedicatedPlayer* player : players)
+            player->setPtr(placeholder->moveTo(player->getPtr(), cellStore));
     }
     /*
         End of tes3mp addition

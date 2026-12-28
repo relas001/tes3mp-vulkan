@@ -33,6 +33,10 @@ namespace MWWorld
             std::vector<ESM::ESMReader>& mReader;
             mutable std::map<std::string, CellStore> mInteriors;
             mutable std::map<std::pair<int, int>, CellStore> mExteriors;
+            // Former versions of cells that have been reset. An open window, a playing sound or the marked position
+            // of the player can still point to them.
+            std::multimap<std::string, CellStore> mFormerInteriors;
+            std::multimap<std::pair<int, int>, CellStore> mFormerExteriors;
             IdCache mIdCache;
             std::size_t mIdCacheIndex;
 

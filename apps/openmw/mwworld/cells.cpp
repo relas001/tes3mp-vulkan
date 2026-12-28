@@ -94,6 +94,8 @@ void MWWorld::Cells::clear()
 {
     mInteriors.clear();
     mExteriors.clear();
+    mFormerInteriors.clear();
+    mFormerExteriors.clear();
     std::fill(mIdCache.begin(), mIdCache.end(), std::make_pair("", (MWWorld::CellStore*)nullptr));
     mIdCacheIndex = 0;
 }
@@ -106,7 +108,7 @@ void MWWorld::Cells::clear()
 */
 void MWWorld::Cells::clear(const ESM::Cell& cell)
 {
-    // The cache must not point to a deleted CellStore
+    // The cache must not point to a former CellStore
     for (auto& entry : mIdCache)
     {
         if (entry.second == nullptr)
@@ -122,13 +124,15 @@ void MWWorld::Cells::clear(const ESM::Cell& cell)
 
     if (cell.isExterior())
     {
-        std::pair <int, int> cellCoordinates;
-        cellCoordinates = std::make_pair(cell.getGridX(), cell.getGridY());
-        mExteriors.erase(cellCoordinates);
+        const auto found = mExteriors.find(std::make_pair(cell.getGridX(), cell.getGridY()));
+        if (found != mExteriors.end())
+            mFormerExteriors.insert(mExteriors.extract(found));
     }
-    else if (mInteriors.count(Misc::StringUtils::lowerCase(cell.mName)) > 0)
+    else
     {
-        mInteriors.erase(Misc::StringUtils::lowerCase(cell.mName));
+        const auto found = mInteriors.find(Misc::StringUtils::lowerCase(cell.mName));
+        if (found != mInteriors.end())
+            mFormerInteriors.insert(mInteriors.extract(found));
     }
 }
 /*
