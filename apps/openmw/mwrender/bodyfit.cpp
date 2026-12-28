@@ -359,8 +359,9 @@ namespace MWRender
         return found == index.end() ? nullptr : &bones[found->second];
     }
 
-    BodyFit::Item::Item(vsg::ref_ptr<vsg::Node> model)
-        : transform(ItemTransform::create())
+    BodyFit::Item::Item(vsg::ref_ptr<vsg::Node> model, Fit fit)
+        : fit(fit)
+        , transform(ItemTransform::create())
     {
         transform->mayMove = true;
         transform->children = { model };
@@ -515,6 +516,7 @@ namespace MWRender
         item.mInfluences.clear();
         item.mMiddles.clear();
         item.mJoints.clear();
+        item.mFixed.reset();
         item.mMoved = false;
         item.mAngle = 0.f;
         item.mShift = 0.f;
@@ -751,6 +753,12 @@ namespace MWRender
         item.computeGaps(matrix);
         item.mRestAngle = item.mAngle;
         item.mBalance = item.contactPosition(item.mAngle);
+
+        if (item.fit == Fit::Once)
+        {
+            item.mFixed = item.lean(0.f);
+            item.mPoints.clear();
+        }
     }
 
     // Moves the points of the body into the space of the leaned item and gets the distance between them
@@ -887,46 +895,49 @@ namespace MWRender
         return 0.5f * (low + high);
     }
 
-    void BodyFit::update(Item& item, float dt)
+    vsg::mat4 BodyFit::Item::lean(float dt)
     {
-        Anim::Transform& transform = *item.transform;
-        if (item.mPoints.empty())
-        {
-            transform.setRotation(item.base);
-            transform.translation = origin(item.base);
-            return;
-        }
-        for (Item::Joint& joint : item.mJoints)
-            joint.matrix = joint.node->t_transform(joint.parent < 0 ? vsg::mat4() : item.mJoints[joint.parent].matrix);
-        const vsg::mat4& bone = item.mJoints[item.mBone].matrix;
-        const vsg::mat4 matrix = bone * item.base;
+        const vsg::mat4& bone = mJoints[mBone].matrix;
+        const vsg::mat4 matrix = bone * base;
 
         // The item moves softly. The first time and while the game is paused it gets there at once, in a few steps
         // because the rows move as well.
-        const bool soft = item.mMoved && dt > 0.f;
+        const bool soft = mMoved && dt > 0.f;
         float turned = 0.f;
         for (int pass = 0; pass < (soft ? 1 : 3); ++pass)
         {
-            item.computeGaps(matrix);
-            turned = (item.followAngle() - item.mAngle) * (soft ? 1.f - std::exp(-12.f * dt) : 1.f);
-            item.mAngle += turned;
+            computeGaps(matrix);
+            turned = (followAngle() - mAngle) * (soft ? 1.f - std::exp(-12.f * dt) : 1.f);
+            mAngle += turned;
         }
         float gap = sNothing;
         const float slope = std::tan(turned);
-        for (const Item::Contact& contact : item.mContacts)
+        for (const Contact& contact : mContacts)
             gap = std::min(gap, contact.gap - contact.position * slope);
         // A little bit inside of the clothes, so that no gap is left
-        const float shift = gap == sNothing ? item.mShift : gap + 0.4f * item.mCell;
-        item.mShift += (shift - item.mShift) * (soft ? 1.f - std::exp(-60.f * dt) : 1.f);
-        item.mMoved = true;
+        const float shift = gap == sNothing ? mShift : gap + 0.4f * mCell;
+        mShift += (shift - mShift) * (soft ? 1.f - std::exp(-60.f * dt) : 1.f);
+        mMoved = true;
 
-        const vsg::vec3 center = position(matrix, item.mCenter);
-        const vsg::vec3 up = direction(matrix, item.mUp), normal = direction(matrix, item.mNormal);
-        const vsg::quat rotation(item.mAngle, vsg::cross(normal, up));
-        const vsg::mat4 moved = vsg::translate(center - (rotation * normal) * item.mShift) * vsg::rotate(rotation)
+        const vsg::vec3 center = position(matrix, mCenter);
+        const vsg::vec3 up = direction(matrix, mUp), normal = direction(matrix, mNormal);
+        const vsg::quat rotation(mAngle, vsg::cross(normal, up));
+        const vsg::mat4 moved = vsg::translate(center - (rotation * normal) * mShift) * vsg::rotate(rotation)
             * vsg::translate(-center) * matrix;
-        const vsg::mat4 local = vsg::inverse_4x3(bone) * moved;
-        transform.setRotation(local);
-        transform.translation = origin(local);
+        return vsg::inverse_4x3(bone) * moved;
+    }
+
+    void BodyFit::update(Item& item, float dt)
+    {
+        vsg::mat4 place = item.mFixed.value_or(item.base);
+        if (!item.mPoints.empty())
+        {
+            for (Item::Joint& joint : item.mJoints)
+                joint.matrix
+                    = joint.node->t_transform(joint.parent < 0 ? vsg::mat4() : item.mJoints[joint.parent].matrix);
+            place = item.lean(dt);
+        }
+        item.transform->setRotation(place);
+        item.transform->translation = origin(place);
     }
 }

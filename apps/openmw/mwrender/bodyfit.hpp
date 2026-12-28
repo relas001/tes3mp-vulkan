@@ -2,6 +2,7 @@
 #define VSGOPENMW_MWRENDER_BODYFIT_H
 
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -24,11 +25,18 @@ namespace MWRender
     class BodyFit
     {
     public:
+        enum class Fit
+        {
+            None, // the item stays where the mod puts it
+            Once, // it gets a place on the body in the pose of the file and keeps that
+            Always // it follows the body in every pose
+        };
         class Item
         {
         public:
-            explicit Item(vsg::ref_ptr<vsg::Node> model);
+            Item(vsg::ref_ptr<vsg::Node> model, Fit fit);
 
+            Fit fit;
             // Moves the model, child of the bone
             vsg::ref_ptr<Anim::Transform> transform;
             vsg::ref_ptr<Anim::Transform> bone;
@@ -61,6 +69,8 @@ namespace MWRender
                 float gap;
                 float weight; // more than 1 if other points are almost as close
             };
+            // The place relative to the bone, when the joints are in the current pose
+            vsg::mat4 lean(float dt);
             void computeGaps(const vsg::mat4& matrix);
             float findAngle() const;
             float followAngle() const;
@@ -98,6 +108,8 @@ namespace MWRender
             float mAngle = 0.f;
             float mShift = 0.f;
             bool mMoved = false;
+            // The final place of an item that doesn't follow the body
+            std::optional<vsg::mat4> mFixed;
         };
 
         // The bones have to be in the pose of the file

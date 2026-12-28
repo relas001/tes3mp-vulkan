@@ -132,6 +132,14 @@ namespace
         return end.max[width] - end.min[width] > 0.5f * (start.max[width] - start.min[width]);
     }
 
+    // No mod has a place for throwing weapons, so these need one on the body in any case
+    MWRender::BodyFit::Fit getFit(bool thrown = false)
+    {
+        using Fit = MWRender::BodyFit::Fit;
+        static const bool always = Settings::Manager::getBool("fit sheathed items", "Game");
+        return always ? Fit::Always : thrown ? Fit::Once : Fit::None;
+    }
+
     const ESM::NPC* getNpc(const MWWorld::ConstPtr& ptr)
     {
         return ptr.getClass().isNpc() ? ptr.get<ESM::NPC>()->mBase : nullptr;
@@ -302,7 +310,8 @@ namespace MWRender
             if (part->placed || !seen)
                 continue;
             for (BodyFit::Item& item : part->items)
-                newItems.push_back(&item);
+                if (item.fit != BodyFit::Fit::None)
+                    newItems.push_back(&item);
             part->placed = true;
         }
         mBody.place(newItems);
@@ -419,7 +428,7 @@ namespace MWRender
         animations.push_back(MWAnim::cloneIfRequired(node));
         addEnv(node, weapon, getTransparency(mActor));
 
-        BodyFit::Item item(node);
+        BodyFit::Item item(node, getFit(true));
         if (!onBack)
         {
             const float unit = mBody.unit();
@@ -494,7 +503,7 @@ namespace MWRender
                 auto node = context.readNode(mesh);
                 animations.push_back(MWAnim::cloneIfRequired(node));
                 addEnv(node, *weapon, alpha);
-                mWeapon.items.emplace_back(node);
+                mWeapon.items.emplace_back(node, getFit());
                 return attach(mWeapon, std::move(animations), boneName) || changed;
             }
 
@@ -566,7 +575,7 @@ namespace MWRender
                 };
                 auto node = model;
                 animations.push_back(Anim::cloneIfRequired(node, find, fill));
-                mWeapon.items.emplace_back(node);
+                mWeapon.items.emplace_back(node, getFit());
             };
             if (melee)
                 addItem(showWeapon, true);
@@ -688,7 +697,7 @@ namespace MWRender
                 animations.push_back(Anim::cloneIfRequired(node, find, fill));
             }
             addEnv(node, *shield, getTransparency(mActor));
-            mShield.items.emplace_back(node);
+            mShield.items.emplace_back(node, getFit());
             mShield.items.back().handle = true;
             return attach(mShield, std::move(animations), boneName) || changed;
         }

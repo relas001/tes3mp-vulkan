@@ -43,6 +43,7 @@ Most of it can be changed in the settings window of the game. These options are 
 |--------|--------------|
 | `[GUI] language` | Language of the settings window: `en`, `ru` or `auto` |
 | `[Game] weapon sheathing`, `show quivers`, `shield sheathing` | Shows weapons, quivers and shields on the body when they aren't in the hands. Needs a mod with such models. |
+| `[Game] fit sheathed items` | On by default: these things lie close to the body and follow it. `false` leaves them exactly where the mod puts them. |
 | `[Game] enchanted item glow` | The shimmer on enchanted items |
 | `[Camera] view over shoulder`, `head bobbing` | The camera options of OpenMW |
 | `[Groundcover] enabled` | Grass from groundcover mods |

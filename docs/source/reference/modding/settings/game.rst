@@ -223,6 +223,16 @@ show quivers
 Displays quivers with the equipped arrows or bolts.
 This setting needs :ref:`weapon sheathing` and _sh models with a quiver.
 
+fit sheathed items
+------------------
+
+:Type:		boolean
+:Range:		True/False
+:Default:	True
+
+Keeps holstered weapons and shields close to the body, whatever the actor wears and does.
+If this setting is false, they stay exactly where the mod puts them, so there may be a gap next to thin clothes.
+
 enchanted item glow
 -------------------
 
