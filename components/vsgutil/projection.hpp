@@ -94,7 +94,6 @@ namespace vsgUtil
     public:
         using Inherit::Inherit;
         vsg::ref_ptr<vsg::ProjectionMatrix> projection;
-        vsg::ref_ptr<vsg::Command> clearDepth;
         vsg::ref_ptr<vsg::Bin> transparentBin;
         int32_t transparentBinNumber = 0;
 
@@ -106,8 +105,6 @@ namespace vsgUtil
             auto prev_projection = state->projectionMatrixStack.top();
             auto modelviewMatrix = state->modelviewMatrixStack.top();
             state->setProjectionAndViewMatrix(projection->transform(), modelviewMatrix);
-            if (clearDepth)
-                clearDepth->accept(record);
 
             vsg::ref_ptr<vsg::Bin>* slot = nullptr;
             vsg::ref_ptr<vsg::Bin> saved;

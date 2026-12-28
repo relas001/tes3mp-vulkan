@@ -119,7 +119,7 @@ endif()
 
 # Workaround for binutil => 2.23 problem when linking, should be fixed eventually upstream
 if (CMAKE_SYSTEM_NAME MATCHES "Linux")
-target_link_libraries(openmw-wizard dl Xt)
+target_link_libraries(openmw-wizard dl)
 endif()
 
 if (WIN32)
