@@ -10,6 +10,8 @@
 
 #include <components/misc/stringops.hpp>
 
+#include "mipmaps.hpp"
+
 namespace vsgUtil
 {
     namespace
@@ -76,6 +78,8 @@ namespace vsgUtil
         // Another thread may have been faster
         if (auto image = findTextureImage(textureFile))
             return sharedDescriptorImage(sharedObjects, sampler, image, dstBinding);
+        if (auto withMipmaps = addMipmaps(*data))
+            data = withMipmaps;
         auto descriptor = sharedDescriptorImage(sharedObjects, sampler, data, dstBinding);
         vsg::ref_ptr<vsg::Image> image = descriptor->imageInfoList[0]->imageView->image;
         if (image->data == data && data->dataPointer() && data->dataSize() >= sReleaseMinBytes)

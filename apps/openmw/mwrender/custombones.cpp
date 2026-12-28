@@ -17,6 +17,7 @@
 #include <components/settings/settings.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/vsgutil/name.hpp>
+#include <components/vsgutil/resourcepath.hpp>
 #include <components/vsgutil/traverse.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -160,7 +161,7 @@ namespace MWRender
         {
             try
             {
-                if (auto node = vsg::read_cast<vsg::Node>(file, options))
+                if (auto node = vsg::read_cast<vsg::Node>(vsgUtil::toPath(file), options))
                 {
                     AddMissingBones visitor(bones);
                     node->accept(visitor);

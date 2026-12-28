@@ -402,6 +402,102 @@ namespace vsgUtil
         encodeColor(in, block + 8);
     }
 
+    void encodeBlockFast(BlockFormat format, const uint8_t in[16][4], uint8_t* block)
+    {
+        int minAlpha = 255, maxAlpha = 0;
+        for (int i = 0; i < 16; ++i)
+        {
+            minAlpha = std::min<int>(minAlpha, in[i][3]);
+            maxAlpha = std::max<int>(maxAlpha, in[i][3]);
+        }
+        if (format == BlockFormat::BC2)
+            encodeAlphaBC2(in, block);
+        else if (format == BlockFormat::BC3)
+        {
+            static constexpr uint8_t order[8] = { 1, 7, 6, 5, 4, 3, 2, 0 }; // from the lowest value to the highest
+            uint64_t bits = 0;
+            const int range = maxAlpha - minAlpha;
+            for (int i = 0; i < 16 && range > 0; ++i)
+                bits |= uint64_t(order[((in[i][3] - minAlpha) * 7 + range / 2) / range]) << (3 * i);
+            block[0] = uint8_t(maxAlpha);
+            block[1] = uint8_t(minAlpha);
+            for (int i = 0; i < 6; ++i)
+                block[2 + i] = uint8_t(bits >> (8 * i));
+        }
+        if (format != BlockFormat::BC1)
+            block += 8;
+        const bool cutout = format == BlockFormat::BC1 && minAlpha < 128;
+        auto visible = [&](int i) { return !cutout || in[i][3] >= 128; };
+
+        // The end points are opposite corners of the box around the colors
+        int lo[3] = { 255, 255, 255 }, hi[3] = { 0, 0, 0 };
+        for (int i = 0; i < 16; ++i)
+        {
+            for (int c = 0; c < 3 && visible(i); ++c)
+            {
+                lo[c] = std::min<int>(lo[c], in[i][c]);
+                hi[c] = std::max<int>(hi[c], in[i][c]);
+            }
+        }
+        if (lo[0] > hi[0]) // nothing is visible
+        {
+            put32(block, 0);
+            put32(block + 4, 0xffffffff);
+            return;
+        }
+        // Red and blue may fall while green rises
+        const int center[3] = { (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2 };
+        int redGreen = 0, blueGreen = 0;
+        for (int i = 0; i < 16; ++i)
+        {
+            if (!visible(i))
+                continue;
+            redGreen += (in[i][0] - center[0]) * (in[i][1] - center[1]);
+            blueGreen += (in[i][2] - center[2]) * (in[i][1] - center[1]);
+        }
+        if (redGreen < 0)
+            std::swap(lo[0], hi[0]);
+        if (blueGreen < 0)
+            std::swap(lo[2], hi[2]);
+        auto pack = [&](const int from[3], const int to[3]) {
+            int color[3];
+            for (int c = 0; c < 3; ++c)
+                color[c] = from[c] + (to[c] - from[c]) / 16;
+            return uint16_t(((color[0] * 31 + 127) / 255) << 11 | ((color[1] * 63 + 127) / 255) << 5
+                | ((color[2] * 31 + 127) / 255));
+        };
+        uint16_t c0 = pack(hi, lo), c1 = pack(lo, hi);
+        // color0 > color1 gives four colors, otherwise there are three and index 3 is transparent
+        if (cutout ? c0 > c1 : c0 < c1)
+            std::swap(c0, c1);
+
+        uint8_t end0[3], end1[3];
+        color565(c0, end0);
+        color565(c1, end1);
+        const int axis[3] = { end0[0] - end1[0], end0[1] - end1[1], end0[2] - end1[2] };
+        const int length = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
+        uint32_t indices = 0;
+        for (int i = 0; i < 16; ++i)
+        {
+            uint32_t index = 0;
+            if (!visible(i))
+                index = 3;
+            else if (length > 0)
+            {
+                const int t = (in[i][0] - end1[0]) * axis[0] + (in[i][1] - end1[1]) * axis[1]
+                    + (in[i][2] - end1[2]) * axis[2];
+                if (cutout)
+                    index = 4 * t < length ? 1 : 4 * t < 3 * length ? 2 : 0;
+                else
+                    index = 6 * t < length ? 1 : 2 * t < length ? 3 : 6 * t < 5 * length ? 2 : 0;
+            }
+            indices |= index << (2 * i);
+        }
+        put16(block, c0);
+        put16(block + 2, c1);
+        put32(block + 4, indices);
+    }
+
     void transcodeBlock(BlockFormat from, BlockFormat to, const uint8_t* src, uint8_t* dst)
     {
         if (from == to)

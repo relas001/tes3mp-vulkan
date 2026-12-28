@@ -8,7 +8,7 @@
 namespace vsgUtil
 {
     // CPU encoder and decoder for BC1-BC3 (DXT1, DXT3, DXT5), used for terrain layers that don't fit the array
-    // texture. A block is 4x4 pixels, stored as rows of RGBA8.
+    // texture and for missing mipmaps. A block is 4x4 pixels, stored as rows of RGBA8.
     enum class BlockFormat
     {
         BC1,
@@ -22,6 +22,10 @@ namespace vsgUtil
 
     // BC1 has no alpha here, it's dropped
     void encodeBlock(BlockFormat format, const uint8_t in[16][4], uint8_t* block);
+
+    // Several times faster but less exact, for mipmaps that are made during the game. Pixels of BC1 with an alpha below
+    // 128 become transparent.
+    void encodeBlockFast(BlockFormat format, const uint8_t in[16][4], uint8_t* block);
 
     // Turns a block into another format. The colors survive BC2/BC3 to BC1 without loss.
     void transcodeBlock(BlockFormat from, BlockFormat to, const uint8_t* src, uint8_t* dst);

@@ -94,7 +94,7 @@ New objects have to be compiled with `CompileContext::compile()` before they are
 From the model to the screen
 ----------------------------
 
-1. `MWAnim::Context` loads each model once and keeps it (`readNode()`, `readActor()` and so on). `components/vsgadapters/nif/nif.cpp` turns the records of the file into VSG nodes, `optimize.cpp` next to it merges the parts that don't move.
+1. `MWAnim::Context` loads each model once and keeps it (`readNode()`, `readActor()` and so on). `components/vsgadapters/nif/nif.cpp` turns the records of the file into VSG nodes, `optimize.cpp` next to it merges the parts that don't move. `components/vsgadapters/images.cpp` reads the textures. vsgXchange can't read some of the files that work in the original client, they are converted there.
 2. `Pipeline::Builder` creates the pipelines and descriptors. `Pipeline::Options` describes a pipeline, and parts with the same options share it. The modes in `components/pipeline/mode.hpp` become a `#define` in the shader.
 3. `MWAnim::createObject()` and `createCreature()` make an object out of the model, `Npc` puts together a character. Objects with the same model share its nodes, only what is animated gets copied (`components/mwanimation/clone.hpp`).
 4. `Scene` puts the object into its cell. `StaticBatches` draws the solid parts that don't move, the rest is recorded node by node.

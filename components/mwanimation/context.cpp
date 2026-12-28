@@ -16,6 +16,7 @@
 
 #include <components/animation/controllermap.hpp>
 #include <components/vsgutil/compilecontext.hpp>
+#include <components/vsgutil/resourcepath.hpp>
 #include <components/vsgutil/sharedobjects.hpp>
 
 namespace MWAnim
@@ -64,7 +65,7 @@ namespace MWAnim
         {
             if (!options || !options->sharedObjects
                 || (options->findDynamicObjects && options->propagateDynamicObjects))
-                return vsg::read(path, options);
+                return vsg::read(vsgUtil::toPath(path), options);
             {
                 std::unique_lock lock(mutex);
                 while (true)
@@ -90,11 +91,12 @@ namespace MWAnim
                     cache.loaded.notify_all();
                 }
             } guard{ *this, Key{ options.get(), path } };
-            auto object = vsg::read(path, options);
+            const vsg::Path file = vsgUtil::toPath(path);
+            auto object = vsg::read(file, options);
             // Only keep it if VSG caches it too. Missing files are kept as well, or every attempt would search for them
             // again.
-            if (options->sharedObjects->suitable(path) && options->sharedObjects->contains(path, options)
-                && vsg::read(path, options) == object)
+            if (options->sharedObjects->suitable(file) && options->sharedObjects->contains(file, options)
+                && vsg::read(file, options) == object)
             {
                 std::lock_guard lock(mutex);
                 auto& entry = entries[Key{ options.get(), path }];

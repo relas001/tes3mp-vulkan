@@ -5,6 +5,8 @@
 #include <vsg/io/read.h>
 #include <vsg/utils/SharedObjects.h>
 
+#include "resourcepath.hpp"
+
 namespace vsgUtil
 {
     vsg::ref_ptr<vsg::Data> readImage(const std::string& path, vsg::ref_ptr<const vsg::Options> options)
@@ -35,14 +37,14 @@ namespace vsgUtil
 
     vsg::ref_ptr<vsg::Data> readOptionalImage(const std::string& path, vsg::ref_ptr<const vsg::Options> options)
     {
-        auto data = vsg::read_cast<vsg::Data>(path, options);
+        auto data = vsg::read_cast<vsg::Data>(toPath(path), options);
         // The cached image has already dropped its pixels after the upload (see sharedTextureDescriptorImage), so
         // read the file again
         if (data && data->properties.dataVariance == vsg::STATIC_DATA_UNREF_AFTER_TRANSFER && !data->dataPointer())
         {
             auto uncached = vsg::Options::create(*options);
             uncached->sharedObjects = nullptr;
-            data = vsg::read_cast<vsg::Data>(path, uncached);
+            data = vsg::read_cast<vsg::Data>(toPath(path), uncached);
         }
         if (data)
             data->properties.format = withoutSrgb(data->properties.format);

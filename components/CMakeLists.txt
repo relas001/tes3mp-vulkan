@@ -341,7 +341,7 @@ add_component_dir (vsgutil
     # Visitors.
     traverse traversestate nodepath cullnode searchbyname searchbytype cameradistanceintersector arraystate
     # I/O.
-    cache virtualfile imageio readimage decompress blockcompress readnode readshader share shareimage sharedobjects deletionqueue
+    cache virtualfile imageio readimage decompress blockcompress mipmaps resourcepath readnode readshader share shareimage sharedobjects deletionqueue
     # Temporary workarounds.
     setbin sharedview
     )
@@ -378,7 +378,7 @@ add_component_dir (vsgadapters/nif
     )
 
 add_component_dir (vsgadapters
-    vfs osgcompat
+    vfs images osgcompat
     )
 
 add_component_dir (vsgadapters/sdl

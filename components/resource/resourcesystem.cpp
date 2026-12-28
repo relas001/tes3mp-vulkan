@@ -16,9 +16,11 @@
 #include <components/pipeline/builder.hpp>
 #include <components/settings/settings.hpp>
 #include <components/vfs/manager.hpp>
+#include <components/vsgadapters/images.hpp>
 #include <components/vsgadapters/nif/kf.hpp>
 #include <components/vsgadapters/nif/nif.hpp>
 #include <components/vsgadapters/vfs.hpp>
+#include <components/vsgutil/resourcepath.hpp>
 #include <components/vsgutil/sharedobjects.hpp>
 
 #include "decompress.hpp"
@@ -43,16 +45,14 @@ namespace
     vsg::ref_ptr<const vsg::Options> createImageOptions(const VFS::Manager* vfs, bool decompress)
     {
         auto options = vsg::Options::create();
-        auto images = vsgXchange::images::create();
-        vsg::ReaderWriters children;
+        vsg::ReaderWriters children
+            = { vsg::ref_ptr{ new vsgAdapters::images(vsgXchange::images::create()->readerWriters) } };
         if (decompress)
         {
             auto wrapper = vsg::ref_ptr{ new Resource::Decompress() };
-            wrapper->readerWriters = { images->readerWriters };
+            wrapper->readerWriters = children;
             children = { wrapper };
         }
-        else
-            children = images->readerWriters;
 
         // Nothing is shared, the interface releases the pixels of its images after the upload
         options->readerWriters = { vsg::ref_ptr{ new vsgAdapters::vfs(*vfs, children) } };
@@ -67,9 +67,10 @@ namespace
         textureOptions->findFileCallback = [vfs](const vsg::Path& file, const vsg::Options* options) -> vsg::Path {
             for (auto& dir : options->paths)
             {
-                auto corrected = Misc::ResourceHelpers::correctResourcePath(dir.string(), file.string(), vfs);
-                if (vsg::Path(corrected) != file)
-                    return vsg::Path(corrected);
+                const vsg::Path corrected = vsgUtil::toPath(
+                    Misc::ResourceHelpers::correctResourcePath(dir.string(), vsgUtil::toName(file), vfs));
+                if (corrected != file)
+                    return corrected;
             }
             return file;
         };
@@ -91,7 +92,7 @@ namespace
         nodeOptions->propagateDynamicObjects = {};
         nodeOptions->findFileCallback = [](const vsg::Path& file, const vsg::Options* options) -> vsg::Path
         {
-            return vsg::Path(Misc::ResourceHelpers::withMeshesPrefix(file.string()));
+            return vsgUtil::toPath(Misc::ResourceHelpers::withMeshesPrefix(vsgUtil::toName(file)));
         };
 
         auto fallback = vsg::ref_ptr{ new Resource::Fallback };
@@ -128,14 +129,14 @@ namespace
             if (vsg::lowerCaseFileExtension(in_file) == ".kf")
                 return in_file;
             auto file = Misc::ResourceHelpers::correctActorModelPath(
-                Misc::ResourceHelpers::withMeshesPrefix(in_file.string()), vfs);
+                Misc::ResourceHelpers::withMeshesPrefix(vsgUtil::toName(in_file)), vfs);
             const size_t dot = file.find_last_of('.');
             if (dot == std::string::npos)
                 return {};
             file.replace(dot, std::string::npos, ".kf");
             if (!vfs->exists(file))
                 return {};
-            return file;
+            return vsgUtil::toPath(file);
         };
         options->readerWriters = { vfsReader };
         options->sharedObjects = vsgUtil::SharedObjects::create();

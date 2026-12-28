@@ -8,6 +8,7 @@
 #include <components/resource/resourcesystem.hpp>
 #include <components/settings/settings.hpp>
 #include <components/vfs/manager.hpp>
+#include <components/vsgutil/resourcepath.hpp>
 #include <components/vsgutil/sharedobjects.hpp>
 
 #include "custombones.hpp"
@@ -21,8 +22,8 @@ namespace
         options->sharedObjects = vsgUtil::SharedObjects::create();
         options->findFileCallback = [resourceSystem](const vsg::Path& file, const vsg::Options* options) -> vsg::Path
         {
-            std::string path = Misc::ResourceHelpers::withMeshesPrefix(file.string());
-            return vsg::Path(Misc::ResourceHelpers::correctActorModelPath(path, resourceSystem->getVFS()));
+            std::string path = Misc::ResourceHelpers::withMeshesPrefix(vsgUtil::toName(file));
+            return vsgUtil::toPath(Misc::ResourceHelpers::correctActorModelPath(path, resourceSystem->getVFS()));
         };
         return options;
     }

@@ -3,6 +3,7 @@
 #include <istream>
 
 #include <components/vfs/manager.hpp>
+#include <components/vsgutil/resourcepath.hpp>
 
 namespace vsgAdapters
 {
@@ -11,7 +12,7 @@ namespace vsgAdapters
         auto readImpl = [this] (const vsg::Path& filename, vsg::ref_ptr<const vsg::Options> options) -> vsg::ref_ptr<vsg::Object>
         {
             // ;
-            const std::string path = filename.string();
+            const std::string path = vsgUtil::toName(filename);
             if (!mVfs.exists(path))
                 return {};
 
