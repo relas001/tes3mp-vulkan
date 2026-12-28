@@ -166,7 +166,9 @@ MWWorld::ContainerStoreIterator MWWorld::InventoryStore::add(const Ptr& itemPtr,
 
         Only fire inventory events for actors in loaded cells to avoid crashes
     */
-    if (mListener && MWBase::Environment::get().getWorld()->isCellActive(*actorPtr.getCell()->getCell()))
+    // The inventory window keeps the pointer to the player from the login, its cell may have been deleted since then
+    if (mListener && (actorPtr == MWMechanics::getPlayer()
+        || MWBase::Environment::get().getWorld()->isCellActive(*actorPtr.getCell()->getCell())))
         mListener->itemAdded(*retVal, count);
     /*
         End of tes3mp change (major)
@@ -809,7 +811,9 @@ int MWWorld::InventoryStore::remove(const Ptr& item, int count, const Ptr& actor
 
         Only fire inventory events for actors in loaded cells to avoid crashes
     */
-    if (mListener && MWBase::Environment::get().getWorld()->isCellActive(*actor.getCell()->getCell()))
+    // The inventory window keeps the pointer to the player from the login, its cell may have been deleted since then
+    if (mListener && (actor == MWMechanics::getPlayer()
+        || MWBase::Environment::get().getWorld()->isCellActive(*actor.getCell()->getCell())))
         mListener->itemRemoved(item, retCount);
     /*
         End of tes3mp change (major)
