@@ -78,7 +78,7 @@ What doesn't work yet
 ---------------------
 
 * Only NIF models are read, not the formats of OpenSceneGraph and not COLLADA.
-* So far the client was tested in Linux, with an NVIDIA graphics card and with the integrated graphics of an Intel processor. The Windows version has only run in Wine and in a virtual machine without a graphics card yet. AMD cards should work, but nobody has tried one.
+* So far the client was tested in Linux, with an NVIDIA graphics card and with the integrated graphics of an Intel processor. The first players have started to use the Windows version. AMD cards should work, but nobody has reported about one yet.
 
 If something goes wrong
 -----------------------
