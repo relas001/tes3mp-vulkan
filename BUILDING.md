@@ -51,11 +51,28 @@ A server compares the second line of `resources/version`, the hash of a commit, 
 Windows
 -------
 
-The Windows version is built in Linux with Clang. Most libraries come from [MSYS2](https://www.msys2.org) as compiled packages, the others are built from the same sources as in Linux. Nobody has tried to build it in Windows itself yet, and Visual Studio isn't supported.
+The Windows version is built with Clang, in Windows itself or in Linux. Most libraries come from [MSYS2](https://www.msys2.org) as compiled packages, the others are built from the same sources as in Linux. Visual Studio isn't needed, and it isn't supported either.
 
-You need the packages for Linux and also Clang 23, LLD, LLVM, the code generators of Qt 5.15 and Python. In Arch Linux:
+If you use Windows, you need the 64-bit version of Windows 10 or 11 and about 10 GB of free space:
+
+1. Install [MSYS2](https://www.msys2.org) and open "MSYS2 CLANG64" in the start menu. All commands below are for this window, the others of MSYS2 don't work.
+
+2. Install the tools. If the first command closes the window, open it again and repeat the command.
+
+       pacman -Syu
+       pacman -S --needed git make mingw-w64-clang-x86_64-{clang,lld,llvm-tools,cmake,ninja,python,vulkan-headers}
+
+3. Get the source code. The folder needs a short path without spaces, this makes `C:\tes3mp-vulkan`:
+
+       cd /c
+       git clone https://github.com/relas001/tes3mp-vulkan.git
+       cd tes3mp-vulkan
+
+If you use Linux, you need the packages from above and also Clang 23, LLD, LLVM, the code generators of Qt 5.15 and Python. In Arch Linux:
 
     sudo pacman -S --needed clang lld llvm qt5-base python
+
+The rest is the same in Windows and in Linux:
 
 1. Download the libraries, about 160 MB. They go into the folder `deps/windows`, `vsg-port/windows/packages.txt` is the list.
 
@@ -72,12 +89,17 @@ You need the packages for Linux and also Clang 23, LLD, LLVM, the code generator
        vsg-port/windows/configure.sh
        cmake --build build-windows
 
-4. Put everything that the players need into an archive, `build-windows/package/tes3mp-vulkan-windows.zip`:
+4. Put everything that the players need into the folder `build-windows/package/tes3mp-vulkan-windows` and into an archive next to it:
 
        vsg-port/windows/pack.py
 
-The client works in Wine too, so you can try it without Windows.
+The client is ready to use in this folder. After a change in the code only the last two commands are needed, `cmake --build build-windows` and `vsg-port/windows/pack.py`. The client works in Wine too, so you can try it without Windows.
 
 If the client crashes in Windows, it writes a file whose name ends with `-crash.dmp` next to the log. This shows where it happened, if the folder `build-windows/package` is still from the same build:
 
     vsg-port/windows/read_crash.py tes3mp-client-2026-12-25-12_00_00-crash.dmp
+
+Let GitHub build it
+-------------------
+
+GitHub builds the client for Windows after every change, and does the same in your copy of the repository. So you can change something without installing anything: make a fork, turn on the builds on its page "Actions" and edit the files. When the build is finished, the archive is at the bottom of its page, under "Artifacts".

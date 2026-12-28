@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Downloads what the Windows build needs into deps/windows: compiled libraries of MSYS2, SDL2 and the sources of FFmpeg.
-# The list is packages.txt. Nothing is installed in the system.
+# The list is packages.txt. Nothing is installed in the system. Works in Linux and in the CLANG64 shell of MSYS2, like all
+# scripts in this folder.
 
 set -euo pipefail
 
@@ -22,6 +23,9 @@ grep -v '^#' "$HERE/packages.txt" | while read -r sum url; do
     *.tar.*) tar -xf "$file" -C "$WIN" ;;
   esac
 done
+
+# The rest is only for Linux
+[ -z "${MSYSTEM:-}" ] || exit 0
 
 # Windows doesn't care about capital letters in file names, some sources rely on that
 for name in Control D3Dcompiler DbgHelp DSound Errors Iphlpapi Lmcons Memory MSWSock Process Psapi Windows Winsock2 \

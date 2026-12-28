@@ -1,0 +1,2 @@
+# Bash needs these line endings in Windows too
+/vsg-port/** text eol=lf

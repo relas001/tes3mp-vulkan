@@ -8,8 +8,9 @@
 
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
-SRC="$(cd "$HERE/../.." && pwd)"
+# The programs of MSYS2 need the paths of Windows, pwd -W prints them
+HERE="$(cd "$(dirname "$0")" && pwd ${MSYSTEM:+-W})"
+SRC="$(cd "$HERE/../.." && pwd ${MSYSTEM:+-W})"
 WIN="$SRC/deps/windows"
 BUILD="${BUILD:-$SRC/build-windows}"
 

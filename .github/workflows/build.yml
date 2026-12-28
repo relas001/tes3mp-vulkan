@@ -1,0 +1,96 @@
+name: Build
+
+on:
+  push:
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push stops the run of the one before
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The same steps as in BUILDING.md. The archive for the players is on the page of the finished run, under "Artifacts".
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            git make
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-llvm-tools
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-python
+            mingw-w64-clang-x86_64-vulkan-headers
+      - uses: actions/checkout@v7
+
+      # Building the libraries takes some minutes, so they are kept until something in vsg-port changes
+      - name: Libraries of an earlier run
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: deps
+          key: windows-${{ hashFiles('vsg-port/**') }}
+      - name: Download the libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: vsg-port/windows/download.sh
+      - name: Build the libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          vsg-port/windows/build-deps.sh
+          rm -r deps/windows/build deps/windows/downloads
+      - uses: actions/cache/save@v6
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: deps
+          key: windows-${{ hashFiles('vsg-port/**') }}
+
+      - name: Configure
+        run: vsg-port/windows/configure.sh
+      - name: Build
+        run: cmake --build build-windows
+      - name: Pack
+        run: vsg-port/windows/pack.py
+      - name: Start
+        run: build-windows/package/tes3mp-vulkan-windows/tes3mp.exe --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tes3mp-vulkan-windows
+          path: build-windows/package/tes3mp-vulkan-windows.zip
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Packages
+        run: >-
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja boost ffmpeg openal openscenegraph sdl2-compat lz4
+          freetype2 luajit glslang spirv-tools vulkan-headers vulkan-icd-loader qt5-base unshield
+      - uses: actions/checkout@v7
+
+      # They aren't kept for the next run, because the packages of Arch Linux change all the time
+      - name: Build the libraries
+        run: vsg-port/build-deps.sh
+      - name: Configure
+        run: vsg-port/configure.sh -DBUILD_LAUNCHER=ON -DBUILD_WIZARD=ON -DBUILD_MWINIIMPORTER=ON -DBUILD_BROWSER=ON
+      - name: Build
+        run: cmake --build build
+      # There is no screen
+      - name: Start
+        run: SDL_VIDEODRIVER=dummy build/tes3mp --version

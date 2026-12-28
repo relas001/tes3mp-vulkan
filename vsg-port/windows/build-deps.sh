@@ -8,8 +8,9 @@
 
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
-DEPS="$(cd "$HERE/../.." && pwd)/deps"
+# The programs of MSYS2 need the paths of Windows, pwd -W prints them
+HERE="$(cd "$(dirname "$0")" && pwd ${MSYSTEM:+-W})"
+DEPS="$(cd "$HERE/../.." && pwd ${MSYSTEM:+-W})/deps"
 WIN="$DEPS/windows"
 SYSROOT="$WIN/sysroot/clang64"
 JOBS="${JOBS:-$(nproc)}"
@@ -35,7 +36,7 @@ VULKAN=(-DVulkan_INCLUDE_DIR="$WIN/libs/vulkan/include" -DVulkan_LIBRARY="$SYSRO
 build_vsg() {
   # The headers of Vulkan are the same for all systems
   mkdir -p "$WIN/libs/vulkan/include"
-  cp -r /usr/include/vulkan /usr/include/vk_video "$WIN/libs/vulkan/include/"
+  cp -r "${MSYSTEM_PREFIX:-/usr}"/include/{vulkan,vk_video} "$WIN/libs/vulkan/include/"
   make_library vsg -DBUILD_SHARED_LIBS=OFF -DVSG_MAX_DEVICES=1 -DVSG_MAX_INSTRUMENTATION_LEVEL=1 "${VULKAN[@]}"
 }
 
@@ -59,11 +60,12 @@ build_crabnet() {
 
 # Only what reads sound and video files
 build_ffmpeg() {
-  local flags="--target=x86_64-w64-windows-gnu --sysroot=$SYSROOT -resource-dir $WIN/resource"
+  local flags="--target=x86_64-w64-windows-gnu --sysroot=$SYSROOT"
+  [ -n "${MSYSTEM:-}" ] || flags+=" -resource-dir $WIN/resource"
   mkdir -p "$WIN/build/ffmpeg"
   cd "$WIN/build/ffmpeg"
   "$WIN"/ffmpeg-*/configure --prefix="$WIN/libs/ffmpeg" --arch=x86_64 --target-os=mingw32 --enable-cross-compile \
-    --cc="clang $flags" --cxx="clang++ $flags" --ar=llvm-ar --ranlib=llvm-ranlib --nm=llvm-nm --strip=llvm-strip \
+    --cc="clang $flags" --cxx="clang++ $flags" --host-cc=clang --ar=llvm-ar --ranlib=llvm-ranlib --nm=llvm-nm --strip=llvm-strip \
     --windres=llvm-windres --pkg-config=false \
     --extra-ldflags="-fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind" \
     --enable-static --disable-shared --disable-debug --disable-autodetect --disable-x86asm --disable-programs \

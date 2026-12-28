@@ -21,7 +21,8 @@ fetch() {
   local dir="$DEPS/$1"
   [ -d "$dir" ] && return
   rm -rf "$dir.new"
-  git clone "$2" "$dir.new"
+  # In Windows git may be set up to change the line endings, the patches don't fit then
+  git clone --config core.autocrlf=false "$2" "$dir.new"
   git -C "$dir.new" checkout --quiet --detach "$3"
   if [ -n "${4:-}" ]; then
     git -C "$dir.new" apply "$HERE/patches/$4"
