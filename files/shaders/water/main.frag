@@ -180,7 +180,8 @@ void main()
 
     float waterTimer = scene.time;
 
-    vec3 normal0 = 2.0 * texture(bumpMap,normalCoords(UV, 0.05, 0.04, waterTimer, -0.015, -0.005, vec3(0.0,0.0,0.0))).rgb - 1.0;
+    // OpenMW 0.47 starts with a normal of zero and divides by its z, not every graphics card turns that into a usable number
+    vec3 normal0 = 2.0 * texture(bumpMap,normalCoords(UV, 0.05, 0.04, waterTimer, -0.015, -0.005, vec3(0.0,0.0,1.0))).rgb - 1.0;
     vec3 normal1 = 2.0 * texture(bumpMap,normalCoords(UV, 0.1,  0.08, waterTimer,  0.02,   0.015, normal0)).rgb - 1.0;
     vec3 normal2 = 2.0 * texture(bumpMap,normalCoords(UV, 0.25, 0.07, waterTimer, -0.04,  -0.03,  normal1)).rgb - 1.0;
     vec3 normal3 = 2.0 * texture(bumpMap,normalCoords(UV, 0.5,  0.09, waterTimer,  0.03,   0.04,  normal2)).rgb - 1.0;
