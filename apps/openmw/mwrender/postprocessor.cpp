@@ -43,6 +43,22 @@ namespace MWRender
 {
     namespace
     {
+        // Windows ignores a gamma ramp if a value is further than half the range from the normal one. In the original
+        // client such settings have no effect, and it uses the same file. Here a gamma of 0.1 would make the world black.
+        bool isAcceptedByWindows(float gamma, float contrast)
+        {
+            if (!(gamma > 0.f))
+                return false;
+            for (int i = 0; i < 256; ++i)
+            {
+                const float normal = i / 256.f;
+                const float value = std::clamp((normal - 0.5f) * contrast + 0.5f, 0.f, 1.f);
+                if (std::abs(std::pow(value, 1.f / gamma) - normal) > 0.5f)
+                    return false;
+            }
+            return true;
+        }
+
         vsg::AttachmentDescription attachment(VkFormat format, VkSampleCountFlagBits samples, VkAttachmentLoadOp load,
             VkAttachmentStoreOp store, VkImageLayout finalLayout)
         {
@@ -219,11 +235,12 @@ void main()
         mSampler->maxLod = 0.f;
 
         mGammaContrast = vsg::vec4Array::create(3);
-        (*mGammaContrast)[0] = vsg::vec4(Settings::Manager::getFloat("gamma", "Video"),
-            Settings::Manager::getFloat("contrast", "Video"), Settings::Manager::getFloat("sharpness", "Video"), 0.f);
+        (*mGammaContrast)[0] = vsg::vec4(1.f, 1.f, Settings::Manager::getFloat("sharpness", "Video"), 0.f);
         (*mGammaContrast)[1] = vsg::vec4(1.f, 0.f, 0.f, mHdr ? 1.f : 0.f);
         (*mGammaContrast)[2] = vsg::vec4(1.f, 1.f, 0.f, 0.f);
         mGammaContrast->properties.dataVariance = vsg::DYNAMIC_DATA;
+        setGammaContrast(
+            Settings::Manager::getFloat("gamma", "Video"), Settings::Manager::getFloat("contrast", "Video"));
         mGammaContrastDescriptor
             = vsg::DescriptorBuffer::create(mGammaContrast, 1, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
 
@@ -1025,7 +1042,7 @@ void main()
     void PostProcessor::setGammaContrast(float gamma, float contrast)
     {
         auto& value = (*mGammaContrast)[0];
-        if (value.x == gamma && value.y == contrast)
+        if ((value.x == gamma && value.y == contrast) || !isAcceptedByWindows(gamma, contrast))
             return;
         value.x = gamma;
         value.y = contrast;

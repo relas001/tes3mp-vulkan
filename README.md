@@ -84,9 +84,11 @@ What doesn't work yet
 If something goes wrong
 -----------------------
 
-The log is in the folder with the configuration, its name starts with `tes3mp-client`. If the client crashes in Windows, there is also a file whose name ends with `-crash.dmp`. Please send both when you report a problem.
+The log is in the folder with the configuration, its name starts with `tes3mp-client`. It also names your graphics card and its driver. If the client crashes in Windows, there is also a file whose name ends with `-crash.dmp`. Please send both when you report a problem.
 
-Most problems with the picture come from an old driver, so install the newest one for your graphics card first. There are also some environment variables to find out more:
+If the world is dark but the interface isn't, look at Gamma Correction in the settings window, Video. The normal value is 1.
+
+Most other problems with the picture come from an old driver, so install the newest one for your graphics card first. There are also some environment variables to find out more:
 
 | Variable | What it does |
 |----------|--------------|

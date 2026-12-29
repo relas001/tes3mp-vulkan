@@ -773,6 +773,21 @@ void OMW::Engine::createWindow(Settings::Manager& settings)
         throw std::runtime_error(e.message + vulkanHint);
     }
 
+    // For reports about problems with the picture
+    {
+        const VkPhysicalDeviceProperties& card = physicalDevice->getProperties();
+        std::string driver = std::to_string(card.driverVersion);
+        if (physicalDevice->supportsDeviceExtension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME))
+        {
+            const auto names = physicalDevice->getProperties<VkPhysicalDeviceDriverPropertiesKHR,
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES_KHR>();
+            driver = std::string(names.driverName) + " " + names.driverInfo;
+        }
+        Log(Debug::Info) << "Graphics card: " << card.deviceName << ", driver: " << driver << ", Vulkan "
+                         << VK_API_VERSION_MAJOR(card.apiVersion) << "." << VK_API_VERSION_MINOR(card.apiVersion) << "."
+                         << VK_API_VERSION_PATCH(card.apiVersion);
+    }
+
     if (antialiasing && physicalDevice->supportsDeviceExtension(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME))
     {
         // Needed to copy a multisampled depth buffer

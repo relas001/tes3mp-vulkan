@@ -180,6 +180,7 @@ gamma
 
 This setting controls the gamma correction for all video in the game.
 Gamma is an exponent that makes colors brighter if greater than 1.0 and darker if less than 1.0.
+Values below about 0.23 are ignored. In the original client Windows ignores them.
 
 This setting can be changed in the Detail tab of the Video panel of the Options menu.
 It has been reported to not work on some Linux systems, 
