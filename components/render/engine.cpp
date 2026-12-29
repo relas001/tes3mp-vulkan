@@ -41,13 +41,24 @@
 
 namespace Render
 {
+    namespace
+    {
+        // For how many frames removed objects are kept. The graphics card can still be busy with the last three frames
+        // (numBuffers in vsg::Viewer). One more is needed because the game goes on while a frame is being recorded, and
+        // may remove something that this frame uses.
+        size_t numKeptFrames(const vsg::Window& window)
+        {
+            return std::max<size_t>(window.numFrames(), 3) + 1;
+        }
+    }
+
     Engine::Engine(vsg::ref_ptr<vsg::Window> window)
         : mWindow(window)
     {
         mViewer = vsg::Viewer::create();
         mViewer->addWindow(mWindow);
         mTraits = mWindow->traits();
-        mDeletionQueue = std::make_unique<vsgUtil::DeletionQueue>(mTraits->swapchainPreferences.imageCount+1, true);
+        mDeletionQueue = std::make_unique<vsgUtil::DeletionQueue>(numKeptFrames(*mWindow), true);
         if (mTraits->debugLayer) mDebugMessenger = std::make_unique<vsgUtil::DebugMessenger>(mWindow->getOrCreateInstance());
     }
 
@@ -136,7 +147,7 @@ namespace Render
             compatibleDepthFormat, framebufferSamples(), false, false, getPresentLayout()));
         mWindow->getOrCreateSwapchain();
         if (mDeletionQueue)
-            mDeletionQueue->resize(mWindow->numFrames());
+            mDeletionQueue->resize(numKeptFrames(*mWindow));
 
         auto renderGraph = createRenderGraph();
         renderGraph->contents = VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS; // see vsgAdapters::mygui::Render
@@ -179,7 +190,7 @@ namespace Render
         if (mDeletionQueue && mWindow)
         {
             mWindow->getOrCreateSwapchain();
-            mDeletionQueue->resize(mWindow->numFrames());
+            mDeletionQueue->resize(numKeptFrames(*mWindow));
             if (LowLatency::support().reflex || LowLatency::support().presentWait)
             {
                 mLowLatency = std::make_unique<LowLatency>(mWindow->getOrCreateDevice());
@@ -657,7 +668,7 @@ namespace Render
         mTraits->swapchainPreferences.presentMode = mode;
         mWindow->resize(); // rebuilds the swapchain
         if (mDeletionQueue)
-            mDeletionQueue->resize(mWindow->numFrames()); // the number of images may have changed
+            mDeletionQueue->resize(numKeptFrames(*mWindow)); // the number of images may have changed
         applyQueueLimit();
     }
 
