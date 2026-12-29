@@ -38,6 +38,7 @@
 #include "multisample.hpp"
 #include "overlap.hpp"
 #include "renderpass.hpp"
+#include "splitgraph.hpp"
 
 namespace Render
 {
@@ -755,11 +756,11 @@ namespace Render
         return graph;
     }
 
-    vsg::ref_ptr<vsg::RenderGraph> Engine::createRenderGraph()
+    vsg::ref_ptr<SplitRenderGraph> Engine::createRenderGraph()
     {
-        vsg::ref_ptr<vsg::RenderGraph> renderGraph;
+        vsg::ref_ptr<SplitRenderGraph> renderGraph;
         if (mWindow)
-            renderGraph = vsg::RenderGraph::create(mWindow);
+            renderGraph = SplitRenderGraph::create(mWindow);
         else
             renderGraph = mHeadless->createRenderGraph();
         // The viewport is set by a command in every frame. Its size comes from the framebuffer listeners. VSG's own

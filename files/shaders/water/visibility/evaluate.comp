@@ -1,0 +1,52 @@
+// Finds the tiles that the water shader doesn't read. It moves the coordinates, so the tiles around the visible water are
+// needed too.
+#include "data.glsl"
+
+layout(local_size_x = waterTiles) in; // one row each
+
+layout(std430, set=0, binding=0) buffer Visibility
+{
+    WaterVisibilityData data;
+};
+
+// One bit for each tile with water
+shared uvec2 waterRows[waterTiles];
+
+void main()
+{
+    int row = int(gl_LocalInvocationID.x);
+    int reach = int(data.reach);
+    uvec2 water = uvec2(0u);
+    for (int x = 0; x < waterTiles; ++x)
+        if (data.water[row * waterTiles + x] != 0u)
+            water[x >> 5] |= 1u << (x & 31);
+    if (water != uvec2(0u))
+        atomicOr(data.visible, 1u);
+    waterRows[row] = water;
+    barrier();
+
+    uvec2 needed = uvec2(0u);
+    for (int y = max(row - reach, 0); y <= min(row + reach, waterTiles - 1); ++y)
+        needed |= waterRows[y];
+    for (int i = 0; i < reach; ++i)
+        needed |= uvec2(needed.x << 1, needed.y << 1 | needed.x >> 31)
+            | uvec2(needed.x >> 1 | needed.y << 31, needed.y >> 1);
+
+    if (row == 0)
+    {
+        data.covers[0].vertexCount = 4u;
+        data.covers[1].vertexCount = 4u;
+        data.covers[1].firstVertex = 4u;
+    }
+    for (int x = 0; x < waterTiles; ++x)
+    {
+        int left = x;
+        while (x < waterTiles && (needed[x >> 5] & (1u << (x & 31))) == 0u)
+            ++x;
+        if (x == left)
+            continue;
+        uint index = atomicAdd(data.covers[0].instanceCount, 1u);
+        atomicAdd(data.covers[1].instanceCount, 1u);
+        data.rectangles[index] = uint(left) | uint(x) << 8 | uint(row) << 16;
+    }
+}

@@ -119,6 +119,7 @@
 #include "viewovershoulder.hpp"
 #include "water.hpp"
 #include "waterview.hpp"
+#include "watervisibility.hpp"
 #include "weather.hpp"
 #include "wireframe.hpp"
 #include "worldmap.hpp"
@@ -440,13 +441,15 @@ namespace MWRender
         // have to exist before it.
         mRttContext = context;
         const auto rttSize = static_cast<uint32_t>(std::clamp(Settings::Manager::getInt("rtt size", "Water"), 128, 4096));
+        if (WaterVisibility::sSupport.test && !Misc::isSwitchedOff("watertest"))
+            mWaterVisibility = std::make_unique<WaterVisibility>(context->device, resourceSystem->shaderOptions);
         mReflection = std::make_unique<WaterView>(WaterView::Kind::Reflection, *context, mEngine.sceneSamples(),
             rttSize, mRecordProjectionMatrix, *resourceSystem->shaderOptions,
-            vsg::Descriptors{ env, View::dummyShadowMap(), View::dummyShadowSampler() });
+            vsg::Descriptors{ env, View::dummyShadowMap(), View::dummyShadowSampler() }, mWaterVisibility.get());
         vsg::Descriptors refractionShared{ env };
         refractionShared.insert(refractionShared.end(), shadowDescriptors.begin(), shadowDescriptors.end());
         mRefraction = std::make_unique<WaterView>(WaterView::Kind::Refraction, *context, mEngine.sceneSamples(),
-            rttSize, mRecordProjectionMatrix, *resourceSystem->shaderOptions, refractionShared);
+            rttSize, mRecordProjectionMatrix, *resourceSystem->shaderOptions, refractionShared, mWaterVisibility.get());
         mWaterScene = vsg::Switch::create();
         // Small feature culling. The water passes have their own threshold.
         const bool smallFeatureCulling = Settings::Manager::getBool("small feature culling", "Camera");
@@ -507,6 +510,8 @@ namespace MWRender
             ? mEngine.getOrCreatePhysicalDevice()->getProperties().limits.maxSamplerAnisotropy
             : 0.f;
         mWater = std::make_unique<Water>(resourceSystem, maxAnisotropy);
+        if (mWaterVisibility)
+            mWater->addVisibilityTest(mWaterVisibility->testNode());
         // The sky isn't clipped at the water level in the water passes, otherwise the horizon in the reflection
         // turns black
         mWaterSky = vsg::ref_ptr{ new vsgUtil::SetProjection };
@@ -562,7 +567,8 @@ namespace MWRender
 
         mScreenshotSwitch = vsgUtil::PublishedSwitch::create();
 
-        mRenderGraph = mEngine.createRenderGraph();
+        auto windowGraph = mEngine.createRenderGraph();
+        mRenderGraph = windowGraph;
         mRenderGraph->children = { mView };
         // With post processing the world is rendered into an image and the window only shows the result
         vsg::ref_ptr<vsg::RenderGraph> postSceneGraph;
@@ -577,6 +583,17 @@ namespace MWRender
             mRenderGraph->children = { sPostProcessor->output() };
             sPostProcessor->setWindowGraph(mRenderGraph, mEngine.getPresentLayout());
             mSceneCamera->viewportState->set(0, 0, sceneExtent().width, sceneExtent().height);
+        }
+
+        if (mWaterVisibility)
+        {
+            const auto split = mWaterVisibility->split();
+            split->firstOrder = -2;
+            split->viewport = mSceneCamera->viewportState;
+            if (sPostProcessor)
+                sPostProcessor->setSplit(split);
+            else
+                windowGraph->split = split;
         }
 
         // The graph has no window to take the viewport from
@@ -603,9 +620,16 @@ namespace MWRender
         {
             guiCommandGraph->children.push_back(sPostProcessor->timerMark("gui"));
             auto timerGraph = mEngine.createCommandGraph(Pipeline::COMPUTE_SET);
-            timerGraph->submitOrder = -3;
+            timerGraph->submitOrder = -4;
             timerGraph->children = { sPostProcessor->timerStart() };
             threads.push_back(timerGraph);
+            if (mWaterVisibility)
+            {
+                const auto split = mWaterVisibility->split();
+                auto between = vsg::Group::create();
+                between->children = { split->between, sPostProcessor->timerMark("opaque") };
+                split->between = between;
+            }
         }
         // The GUI reads the state of the game windows, so it is recorded in the main thread
         guiCommandGraph->setValue("syncRecord", true);
@@ -619,7 +643,7 @@ namespace MWRender
         auto computeBin = vsgUtil::ComputeBin::create(); // VUID-vkCmdDispatch-renderpass
         computeBin->binNumber = Bin_Compute;
         computeBin->commandGraph = mEngine.createCommandGraph(Pipeline::COMPUTE_SET);
-        computeBin->commandGraph->submitOrder = -2;
+        computeBin->commandGraph->submitOrder = -3;
         mView->bins.push_back(computeBin);
 
         mCommandGraph = mEngine.createCommandGraph(Pipeline::COMPUTE_SET);
@@ -638,7 +662,7 @@ namespace MWRender
         if (mShadow->shadow)
         {
             castShadowGraph = mEngine.createCommandGraph(Pipeline::COMPUTE_SET);
-            castShadowGraph->submitOrder = -2;
+            castShadowGraph->submitOrder = -3;
             threads.push_back(castShadowGraph);
             mRecordShadow = castShadowGraph->recordTraversal;
         }
@@ -667,7 +691,8 @@ namespace MWRender
         }
 
         // Reflection and refraction have separate command graphs, so they are recorded in parallel. They come after
-        // the shadow maps and the particles, which are visible in the water too.
+        // the shadow maps and the particles, which are visible in the water too, and after the opaque part of the
+        // world, see WaterVisibility.
         for (size_t i = 0; i < mWaterPasses.size(); ++i)
         {
             auto waterCommandGraph = mEngine.createCommandGraph(Pipeline::COMPUTE_SET);
@@ -738,6 +763,11 @@ namespace MWRender
             mWater->node(),
             mSky->node()
         };
+        if (mWaterVisibility)
+        {
+            objectsToCompile->addChild(mWaterVisibility->split()->between);
+            objectsToCompile->addChild(mWaterVisibility->createCover(false));
+        }
         mCompileOp = new vsgUtil::CompileOp(objectsToCompile, mCompileContext->clone(Mask_Water|Mask_Sky));
         mOperationThreads->add(mCompileOp);
         createIntersectorScene();
@@ -1184,13 +1214,18 @@ namespace MWRender
             const float level = mWater->getHeight();
             const vsg::dmat4 view = mRecordViewMatrix->transform();
             const ScreenArea area = visibleWater(view, level);
-            mReflection->update(view, level, area, sceneData, mLightPosition);
-            mRefraction->update(view, level, area, sceneData, mLightPosition);
+            const float distortion = mWater->getMaxDistortion(sceneData.rainIntensity);
+            mReflection->update(view, level, area, distortion, sceneData, mLightPosition);
+            mRefraction->update(view, level, area, distortion, sceneData, mLightPosition);
+            if (mWaterVisibility)
+                mWaterVisibility->update(!area.empty(), distortion, mReflection->resolution());
             mReflection->setClearColor(sceneData.fogColor);
             mRefraction->setClearColor(sceneData.fogColor);
             sceneData.refractionInvProjection = vsg::mat4(mRefraction->inverseProjection());
             sceneData.waterOrigin = vsg::vec4(mWaterOrigin.x, mWaterOrigin.y, level, 0.f);
         }
+        else if (mWaterVisibility)
+            mWaterVisibility->update(false, 0.f, mReflection->resolution());
 
         mSceneData->dirty();
         mLightGrid->update();

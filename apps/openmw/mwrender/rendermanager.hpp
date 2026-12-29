@@ -98,6 +98,7 @@ namespace MWRender
 {
     class Scene;
     class WaterView;
+    class WaterVisibility;
     struct ScreenArea;
     class Effects;
     class Projectiles;
@@ -392,6 +393,7 @@ namespace MWRender
         // Water and lights, their settings can be changed while playing. The shader water has two passes that are
         // rendered into textures before the frame, [0] is reflection and [1] is refraction. mWaterScene is what
         // they draw.
+        std::unique_ptr<WaterVisibility> mWaterVisibility; // null if the device can't do it
         std::unique_ptr<WaterView> mReflection;
         std::unique_ptr<WaterView> mRefraction;
         vsg::ref_ptr<vsg::Switch> mWaterScene;

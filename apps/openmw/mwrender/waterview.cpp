@@ -31,6 +31,7 @@
 #include <components/vsgutil/sharedview.hpp>
 
 #include "bin.hpp"
+#include "watervisibility.hpp"
 
 namespace MWRender
 {
@@ -108,7 +109,7 @@ namespace MWRender
 
     WaterView::WaterView(Kind kind, vsg::Context& context, VkSampleCountFlagBits samples, uint32_t size,
         vsg::ref_ptr<vsg::ProjectionMatrix> projection, const vsg::Options& shaderOptions,
-        const vsg::Descriptors& shared)
+        const vsg::Descriptors& shared, const WaterVisibility* visibility)
         : mKind(kind)
         , mSamples(samples)
         , mSize(size)
@@ -128,6 +129,8 @@ namespace MWRender
         mSceneState = View::createDefaultState(viewSet);
         mCullScope = vsgUtil::CullScope::create();
         mCullScope->camera = mCamera;
+        if (visibility)
+            mCover = visibility->createCover(mKind == Kind::Reflection);
         mSceneState->children = { mCullScope };
         mLightGrid = std::make_unique<View::LightGrid>(shaderOptions, viewSet);
 
@@ -148,6 +151,8 @@ namespace MWRender
         // framebuffer changes. The view would then draw outside of the texture, which can crash the driver.
         mRenderGraph->windowResizeHandler = nullptr;
         mRenderGraph->children = { mView };
+        if (visibility)
+            mRenderGraph->children = { visibility->createCondition(mView) };
 
         // After the pass the textures are read by the water shader. createTargets sets the images.
         mColorBarrier = vsg::ImageMemoryBarrier::create(VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
@@ -181,7 +186,8 @@ namespace MWRender
 
         // The light grid is computed before the pass and is switched off together with the view
         auto compute = vsg::Group::create();
-        compute->children = { View::preComputeBarrier(), mLightGrid->node(), View::postComputeBarrier() };
+        compute->children = { View::preComputeBarrier(),
+            visibility ? visibility->createCondition(mLightGrid->node()) : mLightGrid->node(), View::postComputeBarrier() };
         mCompute = vsg::Switch::create();
         mCompute->addChild(false, compute);
 
@@ -200,6 +206,8 @@ namespace MWRender
     void WaterView::setScene(vsg::ref_ptr<vsg::Node> scene)
     {
         mCullScope->children = { scene };
+        if (mCover)
+            mCullScope->children.insert(mCullScope->children.begin(), mCover);
     }
 
     void WaterView::setSmallFeaturePixels(float pixelSize)
@@ -305,10 +313,9 @@ namespace MWRender
         createTargets(context);
     }
 
-    void WaterView::setArea(const ScreenArea& visible)
+    void WaterView::setArea(const ScreenArea& visible, float distortion)
     {
-        // The waves move the coordinates by up to a tenth of the screen, see REFL_BUMP in water/main.frag
-        const double margin = 0.1 + 2.0 / mSize;
+        const double margin = distortion + 2.0 / mSize;
         auto texel = [&](double value) { return std::clamp(value, 0.0, 1.0) * mSize; };
         const bool flipped = mKind == Kind::Reflection;
         const double top = flipped ? 1.0 - visible.bottom : visible.top;
@@ -346,7 +353,7 @@ namespace MWRender
             addEdge(1, y1, -1.0);
     }
 
-    void WaterView::update(const vsg::dmat4& mainView, float waterLevel, const ScreenArea& visible,
+    void WaterView::update(const vsg::dmat4& mainView, float waterLevel, const ScreenArea& visible, float distortion,
         const Pipeline::Data::Scene& mainScene, const vsg::vec3& lightPosition)
     {
         const double level = waterLevel;
@@ -380,7 +387,7 @@ namespace MWRender
         mCullScope->clipPlanes.clear();
         if (mProjection->clip)
             mCullScope->clipPlanes.push_back(mProjection->clipPlane);
-        setArea(visible);
+        setArea(visible, distortion);
 
         auto& data = mSceneData->value();
         data = mainScene;

@@ -76,6 +76,7 @@
 #include "mwrender/objectpaging.hpp"
 #include "mwrender/rendermanager.hpp"
 #include "mwrender/staticbatches.hpp"
+#include "mwrender/watervisibility.hpp"
 
 #include "mwclass/classes.hpp"
 
@@ -812,6 +813,7 @@ void OMW::Engine::createWindow(Settings::Manager& settings)
         requested.occlusionQueryPrecise = supported.occlusionQueryPrecise;
         requested.textureCompressionBC = supported.textureCompressionBC;
         requested.shaderStorageImageExtendedFormats = supported.shaderStorageImageExtendedFormats; // map fog
+        requested.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics; // visible parts of the water
         Resource::ShaderSettings::sClipDistance = supported.shaderClipDistance;
 
         // Lets several threads record the objects, see MWRender::StaticBatches
@@ -831,6 +833,22 @@ void OMW::Engine::createWindow(Settings::Manager& settings)
                 = VK_TRUE;
         }
         MWRender::StaticBatches::setNestedSupported(nested);
+
+        const bool conditional = physical.supportsDeviceExtension(VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME)
+            && physical
+                   .getFeatures<VkPhysicalDeviceConditionalRenderingFeaturesEXT,
+                       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT>()
+                   .conditionalRendering;
+        if (conditional)
+        {
+            traits->deviceExtensionNames.push_back(VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
+            traits->deviceFeatures
+                ->get<VkPhysicalDeviceConditionalRenderingFeaturesEXT,
+                    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT>()
+                .conditionalRendering
+                = VK_TRUE;
+        }
+        MWRender::WaterVisibility::sSupport = { supported.fragmentStoresAndAtomics == VK_TRUE, conditional };
 
         // NVIDIA Reflex and latency measuring, see components/render/lowlatency.hpp
         {

@@ -36,6 +36,8 @@ namespace vsgUtil
 
 namespace MWRender
 {
+    class WaterVisibility;
+
     // Projection with the near plane moved to clipPlane, which is in view space and keeps the points with
     // dot(clipPlane, v) >= 0. The water passes use it to cut off everything on the other side of the water. x and y
     // don't change.
@@ -87,9 +89,10 @@ namespace MWRender
 
         // shared: view descriptors that are the same as in the main view (environment map, shadow map and its
         // sampler)
+        // visibility: may be null, then the visible parts of the water are only known roughly
         WaterView(Kind kind, vsg::Context& context, VkSampleCountFlagBits samples, uint32_t size,
             vsg::ref_ptr<vsg::ProjectionMatrix> projection, const vsg::Options& shaderOptions,
-            const vsg::Descriptors& shared);
+            const vsg::Descriptors& shared, const WaterVisibility* visibility);
         ~WaterView();
 
         // The light grid and the render pass of this view
@@ -102,8 +105,8 @@ namespace MWRender
         void setClearColor(const vsg::vec4& color);
 
         // Call every frame after the scene data of the main view has been updated. visible is the part of the screen
-        // where the water is, the rest isn't drawn.
-        void update(const vsg::dmat4& mainView, float waterLevel, const ScreenArea& visible,
+        // where the water is, the rest isn't drawn. distortion: see Water::getMaxDistortion
+        void update(const vsg::dmat4& mainView, float waterLevel, const ScreenArea& visible, float distortion,
             const Pipeline::Data::Scene& mainScene, const vsg::vec3& lightPosition);
 
         uint32_t resolution() const { return mSize; }
@@ -125,7 +128,7 @@ namespace MWRender
     private:
         void createTargets(vsg::Context& context);
         void applyMask(vsg::Mask mask);
-        void setArea(const ScreenArea& visible);
+        void setArea(const ScreenArea& visible, float distortion);
 
         Kind mKind;
         vsg::Mask mMask = vsg::MASK_OFF;
@@ -139,6 +142,7 @@ namespace MWRender
         vsg::ref_ptr<vsg::StateGroup> mSceneState;
         // Skips small objects and everything behind the clip plane
         vsg::ref_ptr<vsgUtil::CullScope> mCullScope;
+        vsg::ref_ptr<vsg::Node> mCover; // see WaterVisibility
         vsg::ref_ptr<vsg::Switch> mCompute;
         vsg::ref_ptr<vsg::Node> mNode;
         vsg::ref_ptr<View::CollectLights> mCollectLights;

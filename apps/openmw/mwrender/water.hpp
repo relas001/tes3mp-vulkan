@@ -46,6 +46,7 @@ namespace MWRender
         // 0: simple water, 1: shader without refraction, 2: shader with refraction
         vsg::ref_ptr<vsg::Switch> mVariants;
         bool mShaderEnabled = false;
+        float mMaxSlope = 0.f; // of the waves in the normal map, 0 = unknown
 
         std::unique_ptr<Ripples> mRipples;
 
@@ -56,6 +57,10 @@ namespace MWRender
 
         void setShaderEnabled(bool shader, bool refraction);
         bool isShaderEnabled() const { return mShaderEnabled; }
+        // See WaterVisibility::testNode
+        void addVisibilityTest(vsg::ref_ptr<vsg::Node> test);
+        // How far the shader may move the coordinates of the reflection and the refraction, as a part of the screen
+        float getMaxDistortion(float rainIntensity) const;
         float getHeight() const;
 
         // time is the time of the shaders

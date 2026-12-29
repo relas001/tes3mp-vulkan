@@ -7,7 +7,8 @@ layout(location=0) out Outputs
     vec3 viewPos;
 } vert_out;
 
-out gl_PerVertex{ vec4 gl_Position; };
+// The test of the visible parts must get exactly the same depth, see MWRender::WaterVisibility
+out gl_PerVertex{ invariant vec4 gl_Position; };
 
 vec3 slide(vec3 from, vec3 to, float targetZ)
 {

@@ -37,7 +37,7 @@ Files without a folder are in `apps/openmw/mwrender`.
 | Sheathed weapons | `sheath`, `bodyfit`, `custombones` |
 | Light | `components/view/collectlights`, `components/view/lightgrid`, `files/shaders/lib/light` |
 | Shadows | `shadow`, `components/view/shadow`, `files/shaders/lib/view/shadow.glsl` |
-| Water | `water`, `waterview`, `ripples`, `files/shaders/water` |
+| Water | `water`, `waterview`, `watervisibility`, `ripples`, `files/shaders/water` |
 | Sky and weather | `weather`, `rain`, `precipitation`, `files/shaders/sky` |
 | Terrain | `terrainstorage`, `components/terrainvsg`, `files/shaders/terrain` |
 | Distant buildings, grass | `objectpaging`, `groundcover` |
@@ -59,8 +59,8 @@ How a frame is made
 The constructor of `RenderManager` creates the passes. The graphics card gets them in this order:
 
 1. Compute shaders for particles and lights, and the shadow maps
-2. Reflection and refraction of the water
-3. The world, the effects, and the result of that in the window
+2. With the water shader: everything solid in the world, and then the reflection and the refraction
+3. The rest of the world, the effects, and the result of that in the window
 4. The character in the inventory and the maps, and then the windows of the game
 
 The passes of one step have the same `submitOrder`. Which of them comes first can change from frame to frame, so every pass has its own barriers.
@@ -71,6 +71,7 @@ A few things keep the work of the graphics card small. Please don't undo them by
 
 * The world starts with the solid buildings. The ground and the sky come after them, because the buildings hide a lot of both. Everything that may be transparent has to come after these three, see `RenderManager::updateSceneChildren()`.
 * A shadow map leaves out the objects whose shadow can't reach the picture, see `components/view/shadow`.
+* The reflection and the refraction are only drawn where the water can be seen. That's why the pass of the world is cut in two and they come in between, see `watervisibility` and `components/render/splitgraph`.
 * The triangles of models and terrain are sorted, so that the graphics card can use the result of a vertex for several triangles, see `components/vsgutil/triangleorder`.
 * Distant buildings are merged into large meshes, but only their visible parts are drawn, see `components/vsgutil/mergeddraw`.
 * If no effect or option changes the finished picture, the world is drawn straight into the window, see `PostProcessor::setWindowGraph()`.

@@ -15,6 +15,7 @@
 #include "attachmentformat.hpp"
 #include "download.hpp"
 #include "multisample.hpp"
+#include "splitgraph.hpp"
 
 namespace Render
 {
@@ -44,7 +45,7 @@ namespace Render
         vsg::ref_ptr<vsg::ImageView> colorImageView;
         vsg::ref_ptr<vsg::ImageView> depthImageView;
         vsg::ref_ptr<vsg::Commands> commands;
-        vsg::ref_ptr<vsg::RenderGraph> mRenderGraph;
+        vsg::ref_ptr<SplitRenderGraph> mRenderGraph;
         static constexpr VkImageLayout presentLayout = VK_IMAGE_LAYOUT_GENERAL;
 
         using Callback = std::function<void(vsg::ref_ptr<vsg::Data> pixels)>;
@@ -68,9 +69,9 @@ namespace Render
             if (mRenderGraph)
                 mRenderGraph->renderPass = renderPass;
         }
-        vsg::ref_ptr<vsg::RenderGraph> createRenderGraph()
+        vsg::ref_ptr<SplitRenderGraph> createRenderGraph()
         {
-            mRenderGraph = vsg::RenderGraph::create();
+            mRenderGraph = SplitRenderGraph::create();
             mRenderGraph->renderPass = mRenderPass;
             resizeRenderGraph();
             return mRenderGraph;

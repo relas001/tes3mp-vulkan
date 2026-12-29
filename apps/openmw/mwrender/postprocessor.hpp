@@ -21,6 +21,8 @@
 #include <memory>
 #include <vector>
 
+#include <components/render/splitgraph.hpp>
+
 #include "postweather.hpp"
 
 namespace VFS
@@ -117,6 +119,8 @@ namespace MWRender
         // the output pass would only copy the image. Has to be called after the view of the world is set and before
         // scenePass() and outputPass() are used.
         void setWindowGraph(vsg::ref_ptr<vsg::RenderGraph> windowGraph, VkImageLayout presentLayout);
+        // After setWindowGraph()
+        void setSplit(std::shared_ptr<const Render::SplitRenderGraph::Split> split);
 
         // sceneGraph() with the barriers around it, this is what the command graph gets
         vsg::ref_ptr<vsg::Node> scenePass() const;
@@ -224,7 +228,7 @@ namespace MWRender
         VkClearColorValue mClearColor{};
 
         vsg::ref_ptr<vsg::RenderPass> mRenderPass;
-        vsg::ref_ptr<vsg::RenderGraph> mSceneGraph;
+        vsg::ref_ptr<Render::SplitRenderGraph> mSceneGraph;
         vsg::ref_ptr<vsg::Group> mScenePass;
         class WindowSceneGraph;
         class SceneTarget;

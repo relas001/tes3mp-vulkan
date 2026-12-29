@@ -77,6 +77,11 @@ set(SHADER_FILES
     water/fresnel.glsl
     water/ripples/main.vert
     water/ripples/main.frag
+    water/visibility/tiles.glsl
+    water/visibility/data.glsl
+    water/visibility/test.frag
+    water/visibility/evaluate.comp
+    water/visibility/cover.vert
     gui/gui.vert
     gui/gui.frag
     sky/atmosphere/inout.glsl

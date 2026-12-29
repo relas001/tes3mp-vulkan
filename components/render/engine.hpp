@@ -41,6 +41,7 @@ namespace vsgUtil
 namespace Render
 {
     class Headless;
+    class SplitRenderGraph;
     class FrameOverlap;
     class LowLatency;
 
@@ -101,7 +102,7 @@ namespace Render
         vsg::ref_ptr<vsg::CommandGraph> createCommandGraph(int maxDescriptorSet);
         vsg::ref_ptr<vsg::SecondaryCommandGraph> createSecondaryCommandGraph(
             vsg::ref_ptr<vsg::RenderGraph> inherit_framebuffer, int maxDescriptorSet);
-        vsg::ref_ptr<vsg::RenderGraph> createRenderGraph();
+        vsg::ref_ptr<SplitRenderGraph> createRenderGraph();
         const VkPhysicalDeviceFeatures& getEnabledFeatures() const;
         VkImageLayout getPresentLayout() const;
 

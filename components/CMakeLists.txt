@@ -352,7 +352,7 @@ add_component_dir (pipeline
 
 add_component_dir (render
     engine download headless rendertexture computeimage overlap
-    screen depth attachmentformat renderpass multisample lowlatency
+    screen depth attachmentformat renderpass multisample lowlatency splitgraph
     )
 
 add_component_dir (view

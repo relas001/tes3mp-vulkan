@@ -198,7 +198,7 @@ void main()
     }
 
     // Draws the world into the image of the window that is shown next
-    class PostProcessor::WindowSceneGraph : public vsg::Inherit<vsg::RenderGraph, WindowSceneGraph>
+    class PostProcessor::WindowSceneGraph : public vsg::Inherit<Render::SplitRenderGraph, WindowSceneGraph>
     {
     public:
         vsg::ref_ptr<const vsg::RenderGraph> sceneGraph; // the usual one
@@ -208,7 +208,7 @@ void main()
         std::vector<vsg::ref_ptr<vsg::Framebuffer>> framebuffers; // for each image of the window
 
         // vsg::Inherit would only visit the children
-        void accept(vsg::RecordTraversal& visitor) const override { vsg::RenderGraph::accept(visitor); }
+        void accept(vsg::RecordTraversal& visitor) const override { Render::SplitRenderGraph::accept(visitor); }
 
         // Returns false if the world has another size than the window
         bool selectImage()
@@ -285,7 +285,7 @@ void main()
         if (mHdr)
             Log(Debug::Info) << "Post processing: HDR scene (RGBA16F), tonemapping in the output pass";
         mRenderPass = createScenePass(mContext->device, samples, Render::sceneColorFormat);
-        mSceneGraph = vsg::RenderGraph::create();
+        mSceneGraph = Render::SplitRenderGraph::create();
         // The view of the world sets the viewport
         mSceneGraph->viewportStateHint = vsg::STATIC_VIEWPORTSTATE;
         // resize() sets the right area. The handler of VSG would scale it once more, and rendering past the edge of
@@ -1027,6 +1027,13 @@ void main()
         mSceneTarget->windowGraph = graph;
         mSceneTarget->addChild(pass);
         selectTarget();
+    }
+
+    void PostProcessor::setSplit(std::shared_ptr<const Render::SplitRenderGraph::Split> split)
+    {
+        mSceneGraph->split = split;
+        if (mSceneTarget->windowGraph)
+            mSceneTarget->windowGraph->split = split;
     }
 
     vsg::ref_ptr<vsg::Node> PostProcessor::scenePass() const

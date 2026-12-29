@@ -31,6 +31,25 @@
 
 namespace MWRender
 {
+    namespace
+    {
+        // Returns 0 if the format isn't known
+        float getMaxSlope(const vsg::Data& normalMap)
+        {
+            const auto* pixels = normalMap.cast<vsg::ubvec4Array2D>();
+            if (!pixels)
+                return 0.f;
+            float result = 0.f;
+            for (const vsg::ubvec4& pixel : *pixels)
+            {
+                const vsg::vec3 normal = vsg::vec3(pixel.r, pixel.g, pixel.b) * (2.f / 255.f) - vsg::vec3(1.f, 1.f, 1.f);
+                if (normal.z <= 0.f)
+                    return 0.f;
+                result = std::max(result, vsg::length(vsg::vec2(normal.x, normal.y)) / normal.z);
+            }
+            return result;
+        }
+    }
 
     Water::Water(Resource::ResourceSystem* resourceSystem, float maxAnisotropy)
     {
@@ -57,6 +76,24 @@ namespace MWRender
         mVariants->children[2].mask = shader && refraction ? vsg::MASK_ALL : vsg::MASK_OFF;
     }
 
+    void Water::addVisibilityTest(vsg::ref_ptr<vsg::Node> test)
+    {
+        mTransform->children.insert(mTransform->children.begin(), test);
+    }
+
+    float Water::getMaxDistortion(float rainIntensity) const
+    {
+        // The same numbers as in water/main.frag
+        constexpr float strength = 0.1f;
+        if (mMaxSlope <= 0.f || rainIntensity > 0.01f)
+            return strength;
+        // The shader adds up normals of the texture, so the sum can't be steeper than the steepest one. The margin is
+        // for the precision of the texture filter.
+        const float bump = 0.5f + (2.5f - 0.5f) * std::max(0.f, rainIntensity);
+        const float slope = bump * mMaxSlope * 1.05f;
+        return strength * slope / std::sqrt(1.f + slope * slope);
+    }
+
     float Water::getHeight() const
     {
         return mTransform->translation.z;
@@ -70,6 +107,7 @@ namespace MWRender
         // The build puts this file into the VFS. Without it we get a 1x1 dummy and the water is flat.
         if (image->width() <= 1 && image->height() <= 1)
             Log(Debug::Error) << "Error: textures/water_nm.png not found, shader water has no waves";
+        mMaxSlope = getMaxSlope(*image);
         auto sampler = vsg::Sampler::create();
         sampler->minFilter = sampler->magFilter = VK_FILTER_LINEAR;
         sampler->mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;

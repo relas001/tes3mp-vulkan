@@ -94,7 +94,7 @@ Most other problems with the picture come from an old driver, so install the new
 | Variable | What it does |
 |----------|--------------|
 | `TES3MP_VALIDATE=1` | Writes the messages of the Vulkan validation layers to the log. They have to be installed. |
-| `TES3MP_OFF=sky,water` | Leaves out parts of the picture: `sky`, `terrain`, `objects`, `actors`, `player`, `water`. Other names turn off a technique: `staticbatches`, `lightgrid`, `lateworld`, `latelatch`, `framequeue`, `reflex`. |
+| `TES3MP_OFF=sky,water` | Leaves out parts of the picture: `sky`, `terrain`, `objects`, `actors`, `player`, `water`. Other names turn off a technique: `staticbatches`, `lightgrid`, `lateworld`, `latelatch`, `framequeue`, `reflex`, `watertest`. |
 | `TES3MP_GPU_TIMING=1` | Writes to the log how long the graphics card needs for each part of the frame |
 
 F3 and F4 show statistics on the screen, F12 takes a screenshot.
