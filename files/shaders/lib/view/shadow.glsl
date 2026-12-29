@@ -156,26 +156,30 @@ float shadow(vec3 viewPos, vec3 viewNormal/*, Scene scene*/)
     if (NdotL <= 0)
         return 0; // faces away from the sun
     float fade = 0;
-    if (cShadowMaxDist != 0)
+    if (scene.shadowDistance > 0)
     {
-        float fadeStart = cShadowFadeStart * cShadowMaxDist;
-        fade = clamp((length(viewPos) - fadeStart) / max(cShadowMaxDist - fadeStart, 1.0), 0.0, 1.0);
+        // Straight ahead, so shadows at the side of the screen reach as far as in its middle
+        float fadeStart = cShadowFadeStart * scene.shadowDistance;
+        fade = clamp((-viewPos.z - fadeStart) / max(scene.shadowDistance - fadeStart, 1.0), 0.0, 1.0);
         if (fade >= 1)
             return 1;
     }
 
-    // The first map that contains the position. Its last part fades into the next one.
+    // The first map that contains the position. Its last part fades into the next one, and the last map into the light.
     float resolution = float(textureSize(sampler2DArrayShadow(shadowMap, shadowSampler), 0).x);
     float border = 1.0 - 8.0 / resolution;
     for (int i = 0; i < cShadowMapCount; ++i)
     {
-        vec2 center = abs((scene.viewToCascadeProj[i] * vec4(viewPos, 1.0)).xy * 2.0 - 1.0);
+        vec3 coord = (scene.viewToCascadeProj[i] * vec4(viewPos, 1.0)).xyz;
+        vec2 center = abs(coord.xy * 2.0 - 1.0);
         float edge = max(center.x, center.y);
-        if (edge >= border)
+        if (edge >= border || coord.z <= 0.0)
             continue;
         float shadow = cascadeShadow(viewPos, normal, NdotL, resolution, i);
-        float blend = i + 1 < cShadowMapCount ? clamp((edge - border) * 10.0 + 1.0, 0.0, 1.0) : 0.0;
-        if (blend > 0)
+        float blend = clamp((edge - border) * 10.0 + 1.0, 0.0, 1.0);
+        if (i + 1 == cShadowMapCount)
+            fade = max(fade, blend);
+        else if (blend > 0)
             shadow = mix(shadow, cascadeShadow(viewPos, normal, NdotL, resolution, i + 1), blend);
         return mix(shadow, 1, fade);
     }

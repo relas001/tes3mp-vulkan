@@ -10,7 +10,7 @@ namespace MWRender
         int current = 0;
         int next = -1;
         float transition = 0.f; // WeatherManager::mTransitionFactor
-        bool night = false; // WeatherResult::mNight
+        bool night = false; // the sun is below the horizon, WeatherResult::mNight starts an hour before that
         float sunVisibility = 1.f;
     };
 

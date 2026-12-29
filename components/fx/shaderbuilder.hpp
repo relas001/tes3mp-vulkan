@@ -11,11 +11,8 @@
 namespace fx
 {
     // Creates the GLSL code of an effect and compiles it with glslang. The header with the omw_ functions is the one of
-    // OpenMW, so the same effects work here. Two things are different:
-    // - glslang puts uniforms outside of blocks into the block _omw_globals and assigns all bindings and locations. They
-    //   are read from the reflection.
-    // - Images have v = 0 at the top and the projection matrix is the one of Vulkan. This fits together, because effects
-    //   use the matrices to get from the screen to the world.
+    // OpenMW, so the same effects work here. One thing is different: glslang puts uniforms outside of blocks into the
+    // block _omw_globals and assigns all bindings and locations. They are read from the reflection.
 
     // The fallback settings LightAttenuation_*, these are the values of Morrowind.ini
     struct LightAttenuation
@@ -36,7 +33,6 @@ namespace fx
     {
         bool radialFog = false;
         bool exponentialFog = false;
-        bool normals = false; // the frame has an image with normals
         LightAttenuation lightAttenuation;
         uint32_t maxPointLights = 0; // size of the light buffer
     };
@@ -66,7 +62,7 @@ namespace fx
         uint32_t binding = 0;
         int dimensions = 2; // only for images
         uint32_t size = 0; // only for blocks, in bytes
-        uint32_t stages = 0; // VkShaderStageFlags
+        bool dead = false; // only code that can never run uses it, the size isn't known then
     };
 
     // A member of a uniform block with std140 layout

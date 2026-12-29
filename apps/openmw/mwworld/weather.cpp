@@ -869,6 +869,7 @@ void WeatherManager::update(float duration, bool paused, const TimeStamp& time, 
     // Update the sun direction.  Run it east to west at a fixed angle from overhead.
     // The sun's speed at day and night may differ, since mSunriseTime and mNightStart
     // mark when the sun is level with the horizon.
+    bool sunIsDown;
     {
         // Shift times into a 24-hour window beginning at mSunriseTime...
         float adjustedHour = time.getHour();
@@ -879,6 +880,7 @@ void WeatherManager::update(float duration, bool paused, const TimeStamp& time, 
             adjustedNightStart += 24.f;
 
         const bool is_night = adjustedHour >= adjustedNightStart;
+        sunIsDown = is_night;
         const float dayDuration = adjustedNightStart - mSunriseTime;
         const float nightDuration = 24.f - dayDuration;
 
@@ -916,8 +918,8 @@ void WeatherManager::update(float duration, bool paused, const TimeStamp& time, 
     mPendingRender.underwaterFog = underwaterFog;
 
     // omw.weatherID and friends for post-processing shaders
-    mPendingRender.postWeather = { mCurrentWeather, mNextWeather, mTransitionFactor, mResult.mNight,
-        mResult.mGlareView * glareFade };
+    mPendingRender.postWeather
+        = { mCurrentWeather, mNextWeather, mTransitionFactor, sunIsDown, mResult.mGlareView * glareFade };
 
     // Play sounds
     if (mPlayingSoundID != mResult.mAmbientLoopSoundID)

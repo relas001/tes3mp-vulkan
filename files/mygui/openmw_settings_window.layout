@@ -663,7 +663,7 @@
                             <Property key="AddItem" value="4096"/>
                         </Widget>
                         <Widget type="TextBox" skin="NormalText" position="0 176 352 18" align="Left Top" name="ShadowDistanceLabel">
-                            <Property key="Caption" value="#{TES3MP:ShadowDistance} *"/>
+                            <Property key="Caption" value="#{TES3MP:ShadowDistance}"/>
                         </Widget>
                         <Widget type="ScrollBar" skin="MW_HScroll" position="0 196 352 18" align="HStretch Top">
                             <Property key="Range" value="29"/>
@@ -675,7 +675,7 @@
                             <UserString key="SettingMin" value="2048"/>
                             <UserString key="SettingMax" value="16384"/>
                             <UserString key="SettingLabelWidget" value="ShadowDistanceLabel"/>
-                            <UserString key="SettingLabelCaption" value="#{TES3MP:ShadowDistance} * (x%s)"/>
+                            <UserString key="SettingLabelCaption" value="#{TES3MP:ShadowDistance} (x%s)"/>
                         </Widget>
                         <Widget type="TextBox" skin="NormalText" position="0 220 352 18" align="Left Top" name="ShadowSunStepLabel">
                             <Property key="Caption" value="#{TES3MP:ShadowSunStep}"/>

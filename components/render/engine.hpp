@@ -25,9 +25,11 @@ namespace vsg
     class Window;
     class WindowTraits;
     class Data;
+    class Node;
     class RenderGraph;
     class RenderPass;
     class Swapchain;
+    class TransferTask;
     class Viewer;
 }
 namespace vsgUtil
@@ -55,6 +57,11 @@ namespace Render
 
         bool useFrameQueue = true; // If set to false, prevents queued frames in the swapchain by inserting a vkDeviceWaitIdle call in between frames.
 
+        // Draws only the interface until the world exists, for the first video and the first loading screen.
+        // stopInterface has to be called before the render passes and graphs of the world are created.
+        void startInterface(vsg::ref_ptr<vsg::Node> gui);
+        void stopInterface();
+
         void setup(std::vector<vsg::ref_ptr<vsg::CommandGraph>> graphs, bool threading);
         void compile();
 
@@ -71,7 +78,9 @@ namespace Render
         void setRenderPass(vsg::ref_ptr<vsg::RenderPass> renderPass);
 
         using FrameCallback = std::function<void(double dt, bool& requiresRender, bool& quit)>;
-        void loop(FrameCallback cb, float framerateLimit = 0);
+        // Asks for the limit in every frame, 0 is unlimited
+        using FramerateLimit = std::function<float()>;
+        void loop(FrameCallback cb, FramerateLimit framerateLimit);
 
         // Draws a single frame from inside of the loop, for loading screens, message boxes and videos.
         // Returns false if the window was closed.
@@ -155,8 +164,10 @@ namespace Render
         bool mHasPicture = false;
         vsg::observer_ptr<vsg::Swapchain> mSwapchain;
         std::vector<bool> mShownImages; // of this swapchain
-        // Nothing can be presented before setup(), but the loading screen may already ask for frames
+        // Nothing can be presented without graphs, but the loading screen may already ask for frames
         bool mSetupDone = false;
+        // From stopInterface to setup
+        vsg::ref_ptr<vsg::TransferTask> mInterfaceTransferTask;
         VkExtent2D mAppliedExtent{}; // the size the listeners know about
         std::map<const void*, FramebufferListener> mFramebufferListeners;
 

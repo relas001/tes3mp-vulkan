@@ -20,6 +20,13 @@ namespace Misc
                 , mLastFrameDuration(0)
             {}
 
+            // 0 is unlimited
+            void setLimit(float frameRateLimit)
+            {
+                mMaxFrameDuration = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<float>(frameRateLimit > 0.0f ? 1.0f / frameRateLimit : 0.0f));
+            }
+
             std::chrono::steady_clock::duration getLastFrameDuration() const
             {
                 return mLastFrameDuration;

@@ -29,7 +29,7 @@ namespace MWRender
                 Settings::shadows().mUseFrontFaceCulling
             );
         }
-        mMaxDistance = Settings::shadows().mMaximumShadowMapDistance;
+        setMaxDistance(Settings::shadows().mMaximumShadowMapDistance);
         mSplitRatio = std::clamp<float>(Settings::shadows().mSplitPointUniformLogarithmicRatio, 0.f, 1.f);
         setSunStep(Settings::Manager::getFloat("sun direction step", "Shadows"));
     }
@@ -51,6 +51,9 @@ namespace MWRender
             const double uniform = zNear + (maxDistance - zNear) * p;
             distances[i] = mSplitRatio * (logarithmic - uniform) + uniform;
         }
+        // The shadows end at a distance straight ahead, and the sides of the screen are farther away than its middle.
+        // This covers nearly all of it, an even larger map would only make the shadows coarser.
+        distances.back() *= 1.2;
         return distances;
     }
 
@@ -69,7 +72,9 @@ namespace MWRender
             mLightDirection = direction;
             mLightDirectionKnown = true;
         }
-        shadow->update(camera.eye, vsg::dvec3(mLightDirection), mapDistances(data.zNear, data.zFar));
+        const vsg::dvec2 tangents(1.0 / std::abs(data.projection[0][0]), 1.0 / std::abs(data.projection[1][1]));
+        shadow->update(camera, tangents, vsg::dvec3(mLightDirection), mapDistances(data.zNear, data.zFar));
+        data.shadowDistance = mMaxDistance;
         // Less than the height of a storey, see shadow.glsl
         shadow->apply(vsg::inverse_4x3(camera.transform()), interior ? 240.f : 0.f, data);
     }

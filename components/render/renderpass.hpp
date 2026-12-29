@@ -122,6 +122,8 @@ namespace Render
             depthResolveAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
             depthResolveAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
             depthResolveAttachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            if (load)
+                depthResolveAttachment.initialLayout = depthResolveAttachment.finalLayout; // the pass before did that
             attachments.push_back(depthResolveAttachment);
         }
 

@@ -113,7 +113,7 @@ namespace MWRender
                 data.size() * sizeof(uint64_t), data.data(), 2 * sizeof(uint64_t),
                 VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
             // Skip the frame if its first or last mark is missing
-            if ((result == VK_SUCCESS || result == VK_NOT_READY) && data[1] != 0 && data[3] != 0)
+            if ((result == VK_SUCCESS || result == VK_NOT_READY) && data[1] != 0 && data[2 * sLastMark + 1] != 0)
             {
                 // Sort by time, the graphs may be recorded in any order
                 std::vector<std::pair<uint64_t, uint32_t>> marks;

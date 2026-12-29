@@ -50,6 +50,7 @@ Most of it can be changed in the settings window of the game. These options are 
 | `[Camera] crosshair in third person` | Shows the crosshair in third person |
 | `[Shaders] antialias alpha test` | Smooths leaves and grates too, together with antialiasing |
 | `[Post Processing] enabled` | `false` turns off post processing completely |
+| `[Video] background framerate limit` | The highest frame rate while another program has the focus, 30 by default. `0` means no difference. |
 
 All options are described in [files/settings-default.cfg](files/settings-default.cfg).
 

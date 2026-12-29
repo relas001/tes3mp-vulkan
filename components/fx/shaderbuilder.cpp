@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 
 #include <glslang/Public/ResourceLimits.h>
 #include <glslang/Public/ShaderLang.h>
@@ -69,6 +71,14 @@ struct _omw_data
 #define omw_Texture2D texture
 #define omw_Texture2DArray texture
 #define omw_Texture3D texture
+// Drivers for OpenGL also accept the names from before GLSL 1.30
+#define texture1D texture
+#define texture2D texture
+#define texture3D texture
+#define texture1DLod textureLod
+#define texture2DLod textureLod
+#define texture3DLod textureLod
+#define texture2DProj textureProj
 #define omw_Vertex _omw_Vertex
 #define omw_FragColor _omw_FragColor
 
@@ -112,7 +122,7 @@ float omw_GetSunShadow(vec3 viewPos)
     {
         vec3 biased = viewPos + omw_Shadow.lightView.xyz * omw_Shadow.widths[i] / max(omw_Shadow.info.y, 1.0);
         vec3 coord = (omw_Shadow.viewToCascade[i] * vec4(biased, 1.0)).xyz;
-        if (all(lessThan(abs(coord.xy - 0.5), vec2(0.499))))
+        if (coord.z > 0.0 && all(lessThan(abs(coord.xy - 0.5), vec2(0.499))))
             return texture(omw_SamplerShadow, vec4(coord.xy, float(i), coord.z));
     }
     return 1.0;
@@ -393,7 +403,7 @@ void main()
             replaceAll(header, "@radialFog", options.radialFog ? "1" : "0");
             replaceAll(header, "@exponentialFog", options.exponentialFog ? "1" : "0");
             replaceAll(header, "@hdr", technique.hdr ? "1" : "0");
-            replaceAll(header, "@normals", technique.normals && options.normals ? "1" : "0");
+            replaceAll(header, "@normals", technique.normals ? "1" : "0");
             // OpenMW also declares it in the vertex shader, which would shift the numbers of the outputs here
             replaceAll(header, "@fragBinding", fragOut ? "out vec4 omw_FragColor;" : "");
 
@@ -421,14 +431,96 @@ void main()
         constexpr int sGlSampler3D = 0x8B5F;
         constexpr int sGlSampler2DArrayShadow = 0x8DC4;
 
-        uint32_t vkStages(EShLanguageMask mask)
+        // Code that can never run, for example because of a setting that is a constant, is still in the SPIR-V. The images
+        // and blocks that only this code uses are missing in the reflection, and all of them have the binding 0. Vulkan
+        // wants them to fit the descriptor layout too, so they get a binding of their own.
+        void bindDeadResources(std::vector<uint32_t>& code, std::vector<ResourceBinding>& resources)
         {
-            uint32_t stages = 0;
-            if (mask & EShLangVertexMask)
-                stages |= 0x00000001; // VK_SHADER_STAGE_VERTEX_BIT
-            if (mask & EShLangFragmentMask)
-                stages |= 0x00000010; // VK_SHADER_STAGE_FRAGMENT_BIT
-            return stages;
+            enum Op
+            {
+                OpName = 5,
+                OpTypeImage = 25,
+                OpTypeSampledImage = 27,
+                OpTypePointer = 32,
+                OpFunctionCall = 57,
+                OpVariable = 59,
+                OpLoad = 61,
+                OpAccessChain = 65,
+                OpDecorate = 71
+            };
+            constexpr uint32_t sDecorationBinding = 33;
+            constexpr uint32_t sUniformConstant = 0, sUniform = 2, sStorageBuffer = 12; // storage classes
+
+            struct Variable
+            {
+                uint32_t id, type, storage;
+            };
+            std::vector<Variable> variables;
+            std::map<uint32_t, std::string> names;
+            std::map<uint32_t, uint32_t> parents; // from a pointer to its target, from a sampled image to the image
+            std::map<uint32_t, uint32_t> imageDimensions;
+            std::map<uint32_t, size_t> bindings; // where the number is in the code
+            std::set<uint32_t> used;
+            for (size_t i = 5; i < code.size() && (code[i] >> 16) != 0; i += code[i] >> 16)
+            {
+                const uint32_t* args = &code[i] + 1;
+                switch (code[i] & 0xffff)
+                {
+                    case OpName:
+                        names[args[0]] = reinterpret_cast<const char*>(args + 1);
+                        break;
+                    case OpTypeImage:
+                        imageDimensions[args[0]] = args[2] + 1; // Dim1D is 0
+                        break;
+                    case OpTypeSampledImage:
+                        parents[args[0]] = args[1];
+                        break;
+                    case OpTypePointer:
+                        parents[args[0]] = args[2];
+                        break;
+                    case OpVariable:
+                        if (args[2] == sUniformConstant || args[2] == sUniform || args[2] == sStorageBuffer)
+                            variables.push_back({ args[1], args[0], args[2] });
+                        break;
+                    case OpDecorate:
+                        if (args[1] == sDecorationBinding)
+                            bindings[args[0]] = i + 3;
+                        break;
+                    case OpLoad:
+                    case OpAccessChain:
+                        used.insert(args[2]);
+                        break;
+                    case OpFunctionCall:
+                        used.insert(args + 3, args + (code[i] >> 16) - 1);
+                        break;
+                }
+            }
+
+            for (const Variable& variable : variables)
+            {
+                const auto binding = bindings.find(variable.id);
+                if (binding == bindings.end() || used.count(variable.id) == 0)
+                    continue;
+                const uint32_t type = parents[variable.type];
+                const std::string& name = names[variable.storage == sUniformConstant ? variable.id : type];
+                auto resource = std::find_if(
+                    resources.begin(), resources.end(), [&](const ResourceBinding& other) { return other.name == name; });
+                if (resource == resources.end())
+                {
+                    ResourceBinding dead;
+                    dead.name = name;
+                    dead.dead = true;
+                    for (const ResourceBinding& other : resources)
+                        dead.binding = std::max(dead.binding, other.binding + 1);
+                    if (variable.storage == sUniformConstant)
+                        dead.dimensions = static_cast<int>(imageDimensions[parents[type]]);
+                    else
+                        dead.kind = variable.storage == sUniform ? ResourceBinding::Kind::UniformBlock
+                                                                 : ResourceBinding::Kind::StorageBlock;
+                    resource = resources.insert(resources.end(), dead);
+                }
+                code[binding->second] = resource->binding;
+            }
         }
     }
 
@@ -443,7 +535,7 @@ void main()
         return source;
     }
 
-    CompiledPass compilePass(const PassSource& source, const std::string& name)
+    static CompiledPass compilePass(const PassSource& source, const std::string& name, const char* preamble)
     {
         initGlslang();
 
@@ -455,6 +547,7 @@ void main()
             const int lengths[] = { static_cast<int>(text.size()) };
             const char* names[] = { label };
             shader.setStringsWithLengthsAndNames(strings, lengths, names, 1);
+            shader.setPreamble(preamble);
             shader.setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
             shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_2);
             shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_5);
@@ -504,7 +597,6 @@ void main()
             resource.name = block.name;
             resource.binding = static_cast<uint32_t>(block.getBinding());
             resource.size = static_cast<uint32_t>(block.size);
-            resource.stages = vkStages(block.stages);
             result.resources.push_back(resource);
         }
 
@@ -518,7 +610,6 @@ void main()
             resource.name = block.name;
             resource.binding = static_cast<uint32_t>(block.getBinding());
             resource.size = static_cast<uint32_t>(std::max(block.size, 0));
-            resource.stages = vkStages(block.stages);
             result.resources.push_back(resource);
         }
 
@@ -534,7 +625,6 @@ void main()
                 resource.name = uniform.name;
                 resource.binding = static_cast<uint32_t>(uniform.getBinding());
                 resource.dimensions = type == sGlSampler1D ? 1 : (type == sGlSampler3D ? 3 : 2);
-                resource.stages = vkStages(uniform.stages);
                 result.resources.push_back(resource);
             }
             else if (uniform.index >= 0)
@@ -564,7 +654,25 @@ void main()
         glslang::GlslangToSpv(*program.getIntermediate(EShLangVertex), result.vertex, &logger, &spvOptions);
         glslang::GlslangToSpv(*program.getIntermediate(EShLangFragment), result.fragment, &logger, &spvOptions);
         result.log += logger.getAllMessages();
+        bindDeadResources(result.vertex, result.resources);
+        bindDeadResources(result.fragment, result.resources);
 
         return result;
+    }
+
+    CompiledPass compilePass(const PassSource& source, const std::string& name)
+    {
+        try
+        {
+            return compilePass(source, name, "");
+        }
+        catch (const BuildError& e)
+        {
+            // The OpenGL driver of NVIDIA also takes numbers as conditions, so there are effects that do it
+            if (std::string_view(e.what()).find("boolean expression expected") == std::string_view::npos)
+                throw;
+            return compilePass(source, name,
+                "#define if(condition) if (bool(condition))\n#define while(condition) while (bool(condition))\n");
+        }
     }
 }

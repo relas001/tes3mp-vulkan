@@ -54,6 +54,13 @@ namespace
         o.depthWrite = false;
     }
 
+    // Only where nothing else was drawn, see sky/depth.glsl
+    void behindEverything(Pipeline::Options& o)
+    {
+        o.depthTest = true;
+        o.depthWrite = false;
+    }
+
     template <class T>
     void share(vsg::ref_ptr<T>& obj, vsg::ref_ptr<const vsg::Options> options)
     {
@@ -70,7 +77,7 @@ namespace MWRender
         static void pipelineOptions(Pipeline::Options& o)
         {
             o.shader.path = "sky/atmosphere";
-            depthOff(o);
+            behindEverything(o);
         }
     };
 
@@ -81,7 +88,7 @@ namespace MWRender
         static void pipelineOptions(Pipeline::Options& o)
         {
             o.shader.path = "sky/night";
-            depthOff(o);
+            behindEverything(o);
             o.blend = true;
         }
     };
@@ -115,7 +122,7 @@ namespace MWRender
         }
         static void pipelineOptions(Pipeline::Options& o)
         {
-            depthOff(o);
+            behindEverything(o);
             o.blend = true;
             o.shader.path = "sky/clouds";
             o.shader.addMode(Pipeline::Mode::DIFFUSE_MAP);
@@ -158,7 +165,7 @@ namespace MWRender
                 .primitiveTopology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
                 .blend = true,
                 .cullMode = VK_CULL_MODE_NONE };
-            depthOff(options);
+            behindEverything(options);
             return options;
         }
 
@@ -270,6 +277,9 @@ namespace MWRender
             mSwitch = vsg::Switch::create();
             {
                 auto sg = vsg::StateGroup::create();
+                auto options = pipelineOptions("sky/sun");
+                depthOff(options);
+                auto flashPipeline = builder.graphics->getOrCreate(options);
                 auto flashTex = vsgUtil::readImage("tx_sun_flash_grey_05.dds", textureOptions);
                 auto sampler = builder.createSampler();
                 sampler->addressModeU = sampler->addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -277,9 +287,9 @@ namespace MWRender
                 auto descriptorImage = vsg::DescriptorImage::create(sampler, flashTex);
 
                 sunFlashMaterial.value().emissive = vsg::vec4(1, 1, 1, 1 );
-                auto bds = vsg::BindDescriptorSet::create(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline->layout,
+                auto bds = vsg::BindDescriptorSet::create(VK_PIPELINE_BIND_POINT_GRAPHICS, flashPipeline->pipeline->layout,
                     Pipeline::TEXTURE_SET, vsg::Descriptors{ descriptorImage, sunFlashMaterial.descriptor() });
-                sg->stateCommands = { pipeline, bds };
+                sg->stateCommands = { flashPipeline, bds };
                 mFlash = vsg::ref_ptr{ new Anim::Transform };
                 mFlash->children = { sDrawQuad };
                 sg->children = { mFlash };

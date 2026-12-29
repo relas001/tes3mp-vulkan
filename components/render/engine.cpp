@@ -9,6 +9,7 @@
 
 #include <vsg/app/RenderGraph.h>
 #include <vsg/app/SecondaryCommandGraph.h>
+#include <vsg/app/TransferTask.h>
 #include <vsg/app/View.h>
 #include <vsg/app/Viewer.h>
 #include <vsg/app/Window.h>
@@ -30,10 +31,13 @@
 #include <components/vsgutil/descriptorrecycle.hpp>
 #include <components/vsgutil/scenechange.hpp>
 
+#include "attachmentformat.hpp"
+#include "download.hpp"
 #include "headless.hpp"
 #include "lowlatency.hpp"
+#include "multisample.hpp"
 #include "overlap.hpp"
-#include "download.hpp"
+#include "renderpass.hpp"
 
 namespace Render
 {
@@ -122,6 +126,54 @@ namespace Render
         };
     }
 
+    void Engine::startInterface(vsg::ref_ptr<vsg::Node> gui)
+    {
+        if (!mWindow)
+            return;
+
+        // It has the same attachments as the render passes of the world, so the pipelines of the interface stay valid
+        mWindow->setRenderPass(createMultisampledRenderPass(getOrCreateDevice(), compatibleColorFormat,
+            compatibleDepthFormat, framebufferSamples(), false, false, getPresentLayout()));
+        mWindow->getOrCreateSwapchain();
+        if (mDeletionQueue)
+            mDeletionQueue->resize(mWindow->numFrames());
+
+        auto renderGraph = createRenderGraph();
+        renderGraph->contents = VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS; // see vsgAdapters::mygui::Render
+        renderGraph->setClearValues(VkClearColorValue{ { 0.f, 0.f, 0.f, 1.f } });
+        renderGraph->children = { gui };
+        setFramebufferListener(
+            this, [renderGraph](const VkExtent2D& extent) { renderGraph->renderArea.extent = extent; });
+
+        auto commandGraph = createCommandGraph(0);
+        commandGraph->children = { renderGraph };
+        mViewer->assignRecordAndSubmitTaskAndPresentation({ commandGraph });
+        mSetupDone = true;
+        compile();
+    }
+
+    void Engine::stopInterface()
+    {
+        if (!mSetupDone || mViewer->recordAndSubmitTasks.empty())
+            return;
+
+        mViewer->deviceWaitIdle();
+        // The dynamic buffers and textures of the interface are registered in this task, setup() uses it again
+        mInterfaceTransferTask = mViewer->recordAndSubmitTasks.front()->transferTask;
+        // It still holds semaphores of the last frame, which go away together with the task that made them
+        for (auto mask :
+            { vsg::TransferTask::TRANSFER_BEFORE_RECORD_TRAVERSAL, vsg::TransferTask::TRANSFER_AFTER_RECORD_TRAVERSAL })
+            mInterfaceTransferTask->takeTransferConsumerCompletedSemaphore(mask);
+        mViewer->recordAndSubmitTasks.clear();
+        mViewer->presentations.clear();
+        mViewer->compileManager = {};
+        getOrCreateDevice()->transferTask = {};
+
+        setFramebufferListener(this, {});
+        mAppliedExtent = {}; // for the listeners of the world
+        mSetupDone = false;
+    }
+
     void Engine::setup(vsg::CommandGraphs graphs, bool threading)
     {
         if (mDeletionQueue && mWindow)
@@ -134,6 +186,9 @@ namespace Render
                 mLowLatency->setEnabled(mWantLowLatency);
                 mLowLatency->setMeasuring(mLatencyMeasuring);
                 applyQueueLimit();
+                // Acquired by startInterface
+                if (mFrameAcquired && mWindow->visible())
+                    mLowLatency->setSwapchain(mWindow->getSwapchain()->vk());
             }
         }
         else if (mHeadless)
@@ -151,6 +206,14 @@ namespace Render
         }
 
         mViewer->assignRecordAndSubmitTaskAndPresentation(graphs);
+        if (mInterfaceTransferTask && !mViewer->recordAndSubmitTasks.empty())
+        {
+            auto& task = mViewer->recordAndSubmitTasks.front();
+            mInterfaceTransferTask->transferQueue = task->transferTask->transferQueue;
+            task->transferTask = mInterfaceTransferTask;
+            task->device->transferTask = mInterfaceTransferTask;
+            mInterfaceTransferTask = {};
+        }
         mSetupDone = true;
         if (threading)
             mViewer->setupThreading();
@@ -253,12 +316,12 @@ namespace Render
         return true;
     }
 
-    void Engine::loop(FrameCallback frameCallback, float framerateLimit)
+    void Engine::loop(FrameCallback frameCallback, FramerateLimit framerateLimit)
     {
         vsgUtil::setSceneChangeHandler([this](const char* site) { onSceneChange(site); });
         mMainThread = std::this_thread::get_id();
         vsgUtil::setCompileMainThread(std::this_thread::get_id());
-        auto frameRateLimiter = Misc::makeFrameRateLimiter(framerateLimit);
+        auto frameRateLimiter = Misc::makeFrameRateLimiter(framerateLimit());
         auto last = std::chrono::steady_clock::now();
         while (true)
         {
@@ -346,6 +409,7 @@ namespace Render
             }
 
             // Reflex has a limiter of its own, but it always stays a few frames below the limit
+            frameRateLimiter.setLimit(framerateLimit());
             frameRateLimiter.limit();
         }
 

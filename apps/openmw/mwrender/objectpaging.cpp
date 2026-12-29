@@ -69,6 +69,7 @@
 #include <components/vsgutil/cullnode.hpp>
 #include <components/vsgutil/distancelod.hpp>
 #include <components/vsgutil/id.hpp>
+#include <components/vsgutil/mergeddraw.hpp>
 #include <components/vsgutil/operation.hpp>
 #include <components/vsgutil/uploadbudget.hpp>
 
@@ -608,8 +609,22 @@ namespace MWRender
                 target[offset + i] = source[i];
         }
 
+        vsg::dsphere boundingSphere(const vsg::vec3Array& vertices, size_t begin, size_t end)
+        {
+            vsg::box box;
+            for (size_t i = begin; i < end; ++i)
+                box.add(vertices[i]);
+            if (!box.valid())
+                return {};
+            const vsg::vec3 center = (box.min + box.max) * 0.5f;
+            float radius2 = 0.f;
+            for (size_t i = begin; i < end; ++i)
+                radius2 = std::max(radius2, vsg::length2(vertices[i] - center));
+            return { vsg::dvec3(center), std::sqrt(static_cast<double>(radius2)) };
+        }
+
         // Bakes the parts of a set into one draw: positions relative to origin, normals with the inverse transpose
-        vsg::ref_ptr<vsg::VertexIndexDraw> mergeSet(
+        vsg::ref_ptr<vsgUtil::MergedDraw> mergeSet(
             const std::vector<MergePiece>& pieces, const vsg::dvec3& origin, vsg::dbox& box, size_t& vertices)
         {
             const int normalId = static_cast<int>(Pipeline::Mode::NORMAL);
@@ -687,6 +702,9 @@ namespace MWRender
                 indices = longIndices = vsg::uintArray::create(indexCount);
             else
                 indices = shortIndices = vsg::ushortArray::create(indexCount);
+            auto draw = vsgUtil::MergedDraw::create();
+            draw->parts.reserve(pieces.size());
+            const auto& positions = static_cast<const vsg::vec3Array&>(*arrays[0]);
             uint32_t base = 0, at = 0;
             for (const MergePiece& piece : pieces)
             {
@@ -699,10 +717,11 @@ namespace MWRender
                     else
                         (*shortIndices)[at] = static_cast<uint16_t>(index);
                 }
-                base += piece.draw->arrays[0]->data->valueCount();
+                const uint32_t next = base + piece.draw->arrays[0]->data->valueCount();
+                draw->parts.push_back({ boundingSphere(positions, base, next), at });
+                base = next;
             }
 
-            auto draw = vsg::VertexIndexDraw::create();
             draw->assignArrays(arrays);
             draw->assignIndices(indices);
             draw->indexCount = indexCount;
@@ -1192,14 +1211,12 @@ namespace MWRender
                     result.mergedData.insert(result.mergedData.end(), draw->arrays.begin(), draw->arrays.end());
                     result.mergedData.push_back(draw->indices);
                     blockBox.add(setBox);
+                    const vsg::dsphere setBound(
+                        (setBox.min + setBox.max) * 0.5 - origin, vsg::length(setBox.max - setBox.min) * 0.5);
                     if (key.bin >= 0)
-                    {
-                        const vsg::dvec3 center = (setBox.min + setBox.max) * 0.5 - origin;
-                        transform->addChild(vsg::DepthSorted::create(key.bin,
-                            vsg::dsphere(center, vsg::length(setBox.max - setBox.min) * 0.5), stateGroup));
-                    }
+                        transform->addChild(vsg::DepthSorted::create(key.bin, setBound, stateGroup));
                     else
-                        transform->addChild(stateGroup);
+                        transform->addChild(vsgUtil::ScopedCullNode::create(setBound, stateGroup.get()));
                 }
                 if (!blockBox.valid())
                     continue;

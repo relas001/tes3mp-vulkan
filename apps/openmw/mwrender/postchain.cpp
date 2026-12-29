@@ -37,6 +37,7 @@
 #include <components/misc/stringops.hpp>
 #include <components/settings/settings.hpp>
 #include <components/vfs/manager.hpp>
+#include <components/vsgutil/flip.hpp>
 #include <components/vsgutil/image.hpp>
 #include <components/vsgutil/readimage.hpp>
 #include <components/vsgutil/sharedview.hpp>
@@ -107,10 +108,9 @@ namespace MWRender
             return filter != fx::Filter::Linear && filter != fx::Filter::Nearest;
         }
 
-        // Reads uncompressed DDS files, 3D ones included. vsgXchange doesn't know some of these formats (L8) and
-        // reads others with the wrong size (24 bit RGB). Returns null if the file is missing, compressed or has
-        // more bits per texel than maxBits. Only the first mip level is read.
-        vsg::ref_ptr<vsg::Data> readUncompressedDds(const VFS::Manager& vfs, const std::string& path, uint32_t maxBits = 32)
+        // Reads the volumes of the effects, which are uncompressed DDS files. vsgXchange doesn't know some of these
+        // formats (L8). Returns null if the file is missing or compressed. Only the first mip level is read.
+        vsg::ref_ptr<vsg::Data> readUncompressedDds(const VFS::Manager& vfs, const std::string& path)
         {
             if (!vfs.exists(path))
                 return {};
@@ -131,8 +131,7 @@ namespace MWRender
             const uint32_t pixelFlags = word(80);
             const uint32_t bits = word(88);
             const uint32_t masks[4] = { word(92), word(96), word(100), word(104) };
-            if ((pixelFlags & sFourCC) || bits == 0 || bits % 8 != 0 || bits > std::min(maxBits, 32u) || width == 0
-                || height == 0)
+            if ((pixelFlags & sFourCC) || bits == 0 || bits % 8 != 0 || bits > 32 || width == 0 || height == 0)
                 return {};
             const size_t bytesPerTexel = bits / 8;
             const size_t texels = size_t(width) * height * depth;
@@ -149,7 +148,7 @@ namespace MWRender
                 return static_cast<uint8_t>(((value & mask) >> shift) * 255u / max);
             };
             auto data = vsg::ubvec4Array3D::create(width, height, depth, vsg::Data::Properties{ VK_FORMAT_R8G8B8A8_UNORM });
-            data->properties.imageViewType = depth > 1 ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
+            data->properties.imageViewType = VK_IMAGE_VIEW_TYPE_3D;
             const auto* source = reinterpret_cast<const uint8_t*>(bytes.data()) + 128;
             auto* target = data->data();
             for (size_t i = 0; i < texels; ++i, source += bytesPerTexel)
@@ -437,6 +436,84 @@ void main()
             }
         };
 
+        const char* const sTriangleShader = R"glsl(#version 450
+
+void main()
+{
+    vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)glsl";
+
+        // The images of OpenGL start at the bottom, and the effects are written for that. So they get the frame upside
+        // down, and the last pass turns the result back.
+        const char* const sInputShader = R"glsl(
+layout(set = 0, binding = 0) uniform sampler2D colorImage;
+layout(set = 0, binding = 1) uniform sampler2D depthImage;
+layout(set = 0, binding = 2) uniform Params
+{
+    vec4 params; // xy = half of the visible area at the distance 1, z = near, w = far
+};
+
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out float outDepth;
+
+float depthAt(ivec2 pixel)
+{
+    return texelFetch(depthImage, ivec2(pixel.x, textureSize(depthImage, 0).y - 1 - pixel.y), 0).r;
+}
+
+#ifdef NORMALS
+layout(location = 2) out vec4 outNormal;
+
+// In view space, y goes up
+vec3 positionAt(ivec2 pixel)
+{
+    float distance = params.z * params.w / (params.z + depthAt(pixel) * (params.w - params.z));
+    vec2 ndc = (vec2(pixel) + 0.5) / vec2(textureSize(depthImage, 0)) * 2.0 - 1.0;
+    return vec3(ndc * params.xy, -1.0) * distance;
+}
+
+// The world is drawn without an image for normals, so they come from the depth. At an edge, the neighbour that is
+// nearer in depth belongs to the same surface.
+vec3 normalAt(ivec2 pixel)
+{
+    ivec2 last = textureSize(depthImage, 0) - 1;
+    vec3 center = positionAt(pixel);
+    vec3 left = center - positionAt(pixel - ivec2(1, 0));
+    vec3 right = positionAt(pixel + ivec2(1, 0)) - center;
+    vec3 down = center - positionAt(pixel - ivec2(0, 1));
+    vec3 up = positionAt(pixel + ivec2(0, 1)) - center;
+    bool useLeft = pixel.x == last.x || (pixel.x > 0 && abs(left.z) < abs(right.z));
+    bool useDown = pixel.y == last.y || (pixel.y > 0 && abs(down.z) < abs(up.z));
+    return normalize(cross(useLeft ? left : right, useDown ? down : up));
+}
+#endif
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    outColor = vec4(texelFetch(colorImage, ivec2(pixel.x, textureSize(colorImage, 0).y - 1 - pixel.y), 0).rgb, 1.0);
+    outDepth = depthAt(pixel);
+#ifdef NORMALS
+    outNormal = vec4((outDepth > 0.0 ? normalAt(pixel) : vec3(0.0, 0.0, 1.0)) * 0.5 + 0.5, 1.0);
+#endif
+}
+)glsl";
+
+        const char* const sOutputShader = R"glsl(#version 450
+
+layout(set = 0, binding = 0) uniform sampler2D image;
+
+layout(location = 0) out vec4 outColor;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    outColor = texelFetch(image, ivec2(pixel.x, textureSize(image, 0).y - 1 - pixel.y), 0);
+}
+)glsl";
+
         // The dependencies are the same for all passes, so the passes are compatible and one pipeline fits all
         // variants
         vsg::RenderPass::Dependencies chainDependencies()
@@ -448,7 +525,9 @@ void main()
                 VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
                 0 };
             vsg::SubpassDependency after = { 0, VK_SUBPASS_EXTERNAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                // Some effects read the pictures in the vertex stage too
+                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                    | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                 0 };
@@ -516,12 +595,12 @@ void main()
     }
 
     PostChain::PostChain(vsg::ref_ptr<vsg::Context> context, const VFS::Manager& vfs,
-        vsg::ref_ptr<const vsg::Options> textureOptions, const std::vector<std::string>& names,
+        vsg::ref_ptr<const vsg::Options> imageOptions, const std::vector<std::string>& names,
         const fx::BuildOptions& options, vsg::ref_ptr<vsg::BufferInfo> lights, vsg::ref_ptr<vsg::ImageInfo> shadowMap,
         bool hdr)
         : mContext(context)
         , mVFS(vfs)
-        , mTextureOptions(textureOptions)
+        , mImageOptions(imageOptions)
         , mLights(lights)
         , mShadowMap(shadowMap)
     {
@@ -589,9 +668,13 @@ void main()
                 createPipeline(*technique, pass);
 
         for (const auto& technique : mTechniques)
+            mUsesNormals = mUsesNormals || technique->technique.normals;
+        createTurnPipelines();
+
+        for (const auto& technique : mTechniques)
             for (const auto& pass : technique->passes)
                 for (const auto& resource : pass.compiled.resources)
-                    if (resource.name == "omw_SamplerShadow" || resource.name == "_omw_shadow")
+                    if (!resource.dead && (resource.name == "omw_SamplerShadow" || resource.name == "_omw_shadow"))
                         mUsesShadowMap = true;
 
         // The offsets of the omw.* fields are the same in all passes, take them from the first one that reads them
@@ -619,6 +702,12 @@ void main()
     }
 
     PostChain::~PostChain() {}
+
+    bool PostChain::usesJitter() const
+    {
+        return std::any_of(mTechniques.begin(), mTechniques.end(),
+            [](const auto& technique) { return technique->technique.jitter; });
+    }
 
     bool PostChain::load(const std::string& name, const fx::BuildOptions& options)
     {
@@ -751,15 +840,18 @@ void main()
             }
             else
             {
-                // vsgXchange can't read uncompressed files with less than 32 bits per texel
-                const std::string& source = sampler.source;
-                if (source.size() > 4 && Misc::StringUtils::ciEqual(source.substr(source.size() - 4), ".dds"))
-                    data = readUncompressedDds(mVFS, source, 24);
+                // The path is complete, the effects can have their images in any folder
+                data = vsgUtil::readOptionalImage(sampler.source, mImageOptions);
                 if (!data)
-                    data = vsgUtil::readImage(sampler.source, mTextureOptions);
-                if (data->width() <= 1 && data->height() <= 1)
+                {
+                    Log(Debug::Warning) << "Post processing: " << name << ": '" << sampler.source << "' not found";
+                    data = vsg::ubvec4Array2D::create(
+                        1, 1, vsg::ubvec4(0, 0, 0, 255), vsg::Data::Properties{ VK_FORMAT_R8G8B8A8_UNORM });
+                }
+                // OpenMW loads images from the bottom to the top
+                else if (!vsgUtil::flipVertically(*data))
                     Log(Debug::Warning) << "Post processing: " << name << ": '" << sampler.source
-                                        << "' not found or empty";
+                                        << "' has a format that can't be turned, it will be upside down";
             }
             loaded->samplers[sampler.name] = vsg::ImageInfo::create(vsgSampler, data);
             mSharedImages[shareKey] = loaded->samplers[sampler.name];
@@ -785,9 +877,9 @@ void main()
                 type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
             else if (resource.kind == fx::ResourceBinding::Kind::StorageBlock)
                 type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; // the lights
-            const VkShaderStageFlags stages
-                = resource.stages ? resource.stages : static_cast<VkShaderStageFlags>(VK_SHADER_STAGE_FRAGMENT_BIT);
-            bindings.push_back({ resource.binding, type, 1, stages, nullptr });
+            // The functions of an effect end up in both shaders, and the reflection doesn't always notice the vertex shader
+            bindings.push_back(
+                { resource.binding, type, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr });
         }
         loaded.setLayout = vsg::DescriptorSetLayout::create(bindings);
         // VSG pushes the matrices of the view before drawing, so there has to be room for them
@@ -900,6 +992,8 @@ void main()
         // Before the variants, their sets use this image
         if (mEyeAdaptationOn)
             mEyeAdaptationNode = createEyeAdaptation(extent);
+        if (!mTechniques.empty())
+            createTurnedImages();
 
         for (int i = 0; i < static_cast<int>(mVariants.size()); ++i)
             mVariants[i] = buildVariant(i);
@@ -915,6 +1009,89 @@ void main()
         if (mEyeAdaptationNode)
             mNode->addChild(mEyeAdaptationNode);
         mNode->addChild(mSwitch);
+    }
+
+    void PostChain::createTurnPipelines()
+    {
+        auto createLayout = [](vsg::DescriptorSetLayoutBindings bindings) {
+            // VSG pushes the matrices of the view before drawing, so there has to be room for them
+            return vsg::PipelineLayout::create(vsg::DescriptorSetLayouts{ vsg::DescriptorSetLayout::create(bindings) },
+                vsg::PushConstantRanges{ { VK_SHADER_STAGE_VERTEX_BIT, 0, 128 } });
+        };
+        auto createPipeline = [](vsg::ref_ptr<vsg::PipelineLayout> layout, const std::string& shader, size_t images) {
+            auto rasterization = vsg::RasterizationState::create();
+            rasterization->cullMode = VK_CULL_MODE_NONE;
+            auto depthStencil = vsg::DepthStencilState::create();
+            depthStencil->depthTestEnable = VK_FALSE;
+            depthStencil->depthWriteEnable = VK_FALSE;
+            VkPipelineColorBlendAttachmentState attachment = {};
+            attachment.colorWriteMask
+                = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+            return vsg::BindGraphicsPipeline::create(vsg::GraphicsPipeline::create(layout,
+                vsg::ShaderStages{
+                    vsg::ShaderStage::create(VK_SHADER_STAGE_VERTEX_BIT, "main", std::string(sTriangleShader)),
+                    vsg::ShaderStage::create(VK_SHADER_STAGE_FRAGMENT_BIT, "main", shader) },
+                vsg::GraphicsPipelineStates{ vsg::VertexInputState::create(), vsg::InputAssemblyState::create(),
+                    rasterization, vsg::MultisampleState::create(),
+                    vsg::ColorBlendState::create(vsg::ColorBlendState::ColorBlendAttachments(images, attachment)),
+                    depthStencil }));
+        };
+
+        mInputLayout = createLayout({ { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
+            { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
+            { 2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr } });
+        mInputPipeline = createPipeline(mInputLayout,
+            std::string("#version 450\n") + (mUsesNormals ? "#define NORMALS\n" : "") + sInputShader, mUsesNormals ? 3 : 2);
+        mInputParams = vsg::vec4Value::create(vsg::vec4(1.f, 1.f, 1.f, 2.f));
+        mInputParams->properties.dataVariance = vsg::DYNAMIC_DATA;
+
+        mOutputLayout
+            = createLayout({ { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr } });
+        mOutputPipeline = createPipeline(mOutputLayout, sOutputShader, 1);
+    }
+
+    void PostChain::createTurnedImages()
+    {
+        auto createView = [this](VkFormat format) {
+            auto image = vsgUtil::createImage(
+                format, mExtent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+            return vsg::createImageView(*mContext, image, VK_IMAGE_ASPECT_COLOR_BIT);
+        };
+        mTurnedColor = createView(mColor->image->format);
+        mTurnedDepth = createView(VK_FORMAT_R32_SFLOAT);
+        vsg::ImageViews outputs{ mTurnedColor, mTurnedDepth };
+        if (mUsesNormals)
+        {
+            mNormals = createView(VK_FORMAT_A2B10G10R10_UNORM_PACK32);
+            outputs.push_back(mNormals);
+        }
+        mResult = createView(mPingPongFormat);
+
+        auto sampled = [this](vsg::ref_ptr<vsg::ImageView> view, uint32_t binding, VkImageLayout layout) {
+            return vsg::DescriptorImage::create(vsg::ImageInfo::create(mNearestSampler, view, layout), binding, 0,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+        };
+        auto commands = vsg::Commands::create();
+        commands->children = { mInputPipeline,
+            vsg::BindDescriptorSet::create(VK_PIPELINE_BIND_POINT_GRAPHICS, mInputLayout, 0,
+                vsg::Descriptors{ sampled(mColor, 0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL),
+                    sampled(mDepth, 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL),
+                    vsg::DescriptorBuffer::create(mInputParams, 2, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) }),
+            vsg::Draw::create(3, 1, 0, 0) };
+        mInputNode = createGraph(outputs, commands, false);
+    }
+
+    // Turns the finished image back
+    vsg::ref_ptr<vsg::Node> PostChain::createOutput(vsg::ref_ptr<vsg::ImageView> image)
+    {
+        auto commands = vsg::Commands::create();
+        commands->children = { mOutputPipeline,
+            vsg::BindDescriptorSet::create(VK_PIPELINE_BIND_POINT_GRAPHICS, mOutputLayout, 0,
+                vsg::Descriptors{ vsg::DescriptorImage::create(
+                    vsg::ImageInfo::create(mNearestSampler, image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL), 0, 0,
+                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) }),
+            vsg::Draw::create(3, 1, 0, 0) };
+        return createGraph({ mResult }, commands, false);
     }
 
     void PostChain::createLuminancePipelines()
@@ -1017,8 +1194,13 @@ void main()
 
         Variant variant;
         variant.node = vsg::Group::create();
-        vsg::ref_ptr<vsg::ImageView> lastShader = mColor;
-        vsg::ref_ptr<vsg::ImageView> lastPass = mColor;
+        variant.output = mColor;
+        if (std::all_of(mTechniques.begin(), mTechniques.end(),
+                [mask](const auto& technique) { return (technique->technique.flags & mask) != 0; }))
+            return variant;
+        variant.node->addChild(mInputNode);
+        vsg::ref_ptr<vsg::ImageView> lastShader = mTurnedColor;
+        vsg::ref_ptr<vsg::ImageView> lastPass = mTurnedColor;
         uint32_t timed = 0;
         for (auto& technique : mTechniques)
         {
@@ -1061,7 +1243,8 @@ void main()
             if (wrote)
                 lastShader = lastPass;
         }
-        variant.output = lastShader;
+        variant.node->addChild(createOutput(lastShader));
+        variant.output = mResult;
         return variant;
     }
 
@@ -1112,20 +1295,28 @@ void main()
             else if (resource.name == "omw_SamplerLastPass")
                 info = vsg::ImageInfo::create(mLinearSampler, lastPass, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             else if (resource.name == "omw_SamplerDepth")
-                info = vsg::ImageInfo::create(mNearestSampler, mDepth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+                info = vsg::ImageInfo::create(mNearestSampler, mTurnedDepth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             else if (resource.name == "omw_EyeAdaptation")
                 info = mEyeAdaptation ? mEyeAdaptation : mWhite;
             // Without motion vectors the placeholder has zero alpha, see omw_HasMotion
             else if (resource.name == "omw_SamplerMotion")
                 info = mMotion ? vsg::ImageInfo::create(mNearestSampler, mMotion, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
                                : mBlack;
+            else if (resource.name == "omw_SamplerNormals" && mNormals)
+                info = vsg::ImageInfo::create(mLinearSampler, mNormals, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             else if (resource.name == "omw_SamplerNormals" || resource.name == "omw_SamplerDistortion")
                 info = mBlack;
             else if (resource.name == "omw_SamplerShadow")
                 info = mShadowMap;
             else if (auto target = technique.targets.find(resource.name); target != technique.targets.end())
-                info = vsg::ImageInfo::create(
-                    target->second.sampler, target->second.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            {
+                // The image that the pass draws into can't be read, but code that never runs may still name it
+                if (resource.dead && target->second.view == output)
+                    info = mBlack;
+                else
+                    info = vsg::ImageInfo::create(
+                        target->second.sampler, target->second.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
             else if (auto sampler = technique.samplers.find(resource.name); sampler != technique.samplers.end())
                 info = sampler->second;
             else
@@ -1146,30 +1337,42 @@ void main()
             commands->addChild(vsg::BindVertexBuffers::create(0, vsg::DataList{ mTriangle }));
         commands->addChild(vsg::Draw::create(3, 1, 0, 0));
 
-        const VkExtent2D extent{ output->image->extent.width, output->image->extent.height };
+        return createGraph({ output }, commands, pass.load);
+    }
+
+    vsg::ref_ptr<vsg::Node> PostChain::createGraph(
+        const vsg::ImageViews& outputs, vsg::ref_ptr<vsg::Node> commands, bool load)
+    {
+        const VkExtent2D extent{ outputs[0]->image->extent.width, outputs[0]->image->extent.height };
         auto camera = vsg::Camera::create(
             vsg::Orthographic::create(), vsg::LookAt::create(), vsg::ViewportState::create(extent));
         auto view = vsgUtil::createSharedView(camera, commands);
 
-        vsg::AttachmentDescription attachment = {};
-        attachment.format = pass.format;
-        attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-        attachment.loadOp = pass.load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachment.initialLayout = pass.load ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
-        attachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        vsg::RenderPass::Attachments attachments;
         vsg::SubpassDescription subpass;
         subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        subpass.colorAttachments = { { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } };
-        auto renderPass = vsg::RenderPass::create(mContext->device, vsg::RenderPass::Attachments{ attachment },
-            vsg::RenderPass::Subpasses{ subpass }, chainDependencies());
+        for (const auto& output : outputs)
+        {
+            vsg::AttachmentDescription attachment = {};
+            attachment.format = output->image->format;
+            attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+            attachment.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            attachment.initialLayout = load ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+            attachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            subpass.colorAttachments.push_back(
+                { static_cast<uint32_t>(attachments.size()), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL });
+            attachments.push_back(attachment);
+        }
+        auto renderPass = vsg::RenderPass::create(
+            mContext->device, attachments, vsg::RenderPass::Subpasses{ subpass }, chainDependencies());
 
         auto graph = vsg::RenderGraph::create();
-        graph->framebuffer = vsg::Framebuffer::create(renderPass, vsg::ImageViews{ output }, extent.width, extent.height, 1);
+        graph->framebuffer = vsg::Framebuffer::create(renderPass, outputs, extent.width, extent.height, 1);
         graph->renderArea = { { 0, 0 }, extent };
-        graph->clearValues = { VkClearValue{} };
+        graph->clearValues.assign(outputs.size(), VkClearValue{});
         // setInputs() creates the images with the right size, the handler of VSG would scale them once more
         graph->windowResizeHandler = nullptr;
         graph->children = { view };
@@ -1204,10 +1407,13 @@ void main()
         auto vec4 = [](const vsg::vec3& v, float w) { return vsg::vec4(v.x, v.y, v.z, w); };
         auto flag = [](bool b) { return static_cast<uint32_t>(b ? 1 : 0); };
 
-        const vsg::mat4 projection(data.projection);
+        // In the images of the effects y goes up
+        vsg::dmat4 projection = data.projection;
+        for (int column = 0; column < 4; ++column)
+            projection[column][1] = -projection[column][1];
         const vsg::mat4 view(data.view);
-        put("projectionMatrix", projection);
-        put("invProjectionMatrix", vsg::mat4(vsg::inverse(data.projection)));
+        put("projectionMatrix", vsg::mat4(projection));
+        put("invProjectionMatrix", vsg::mat4(vsg::inverse(projection)));
         put("viewMatrix", view);
         put("prevViewMatrix", mFrameNumber == 0 ? view : mPrevView);
         put("invViewMatrix", vsg::mat4(vsg::inverse(data.view)));
@@ -1244,7 +1450,7 @@ void main()
         put("isWaterEnabled", flag(data.waterEnabled));
         put("simulationTime", data.simulationTime);
         put("deltaSimulationTime", data.deltaSimulationTime);
-        put("jitter", data.jitter);
+        put("jitter", vsg::vec4(data.jitter.x, -data.jitter.y, data.jitter.z, -data.jitter.w));
         put("frameNumber", mFrameNumber);
         put("windSpeed", data.windSpeed);
         // 0 when the weather doesn't change
@@ -1256,6 +1462,9 @@ void main()
 
         std::memcpy(mFrameData->dataPointer(), bytes.data(), bytes.size());
         mFrameData->dirty();
+        mInputParams->value() = vsg::vec4(static_cast<float>(1.0 / projection[0][0]),
+            static_cast<float>(1.0 / projection[1][1]), data.nearClip, data.farClip);
+        mInputParams->dirty();
         ++mFrameNumber;
     }
 

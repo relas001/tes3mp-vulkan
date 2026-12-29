@@ -402,6 +402,7 @@ namespace MWRender
         if (Settings::Manager::getBool("enabled", "Post Processing") && Settings::Manager::getBool("hdr", "Post Processing"))
             Render::sceneColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
+        mEngine.stopInterface(); // from now on it is drawn together with the world
         vsg::ref_ptr<vsg::Context> context = vsg::Context::create(mEngine.getOrCreateDevice());
         // The pipelines of shadows, previews and maps are compiled with this context. The viewport count has to be
         // set even though the viewport itself is dynamic.
@@ -568,12 +569,13 @@ namespace MWRender
         if (Settings::Manager::getBool("enabled", "Post Processing") && mRenderGraph->window)
         {
             sPostProcessor = std::make_unique<PostProcessor>(context, mEngine.sceneSamples(), mEngine.extent2D(),
-                resourceSystem->shaderOptions, *resourceSystem->getVFS(), resourceSystem->textureOptions,
+                resourceSystem->shaderOptions, *resourceSystem->getVFS(), resourceSystem->imageOptions,
                 vsg::BufferInfo::create(mCollectLights->createEffectData()), mShadow->effectShadowMap());
             sShadowForEffects = mShadow->shadow && sPostProcessor->shadowWanted();
             postSceneGraph = sPostProcessor->sceneGraph();
             postSceneGraph->children = { mView };
             mRenderGraph->children = { sPostProcessor->output() };
+            sPostProcessor->setWindowGraph(mRenderGraph, mEngine.getPresentLayout());
             mSceneCamera->viewportState->set(0, 0, sceneExtent().width, sceneExtent().height);
         }
 
@@ -625,7 +627,7 @@ namespace MWRender
         if (postSceneGraph)
             mCommandGraph->children = { View::postComputeBarrier(), sPostProcessor->scenePass(),
                 sPostProcessor->timerAfterScene(), sPostProcessor->chainPass(),
-                mRenderGraph, sPostProcessor->timerAfterOutput(),
+                sPostProcessor->outputPass(), sPostProcessor->timerAfterOutput(),
                 mScreenshotSwitch };
         threads.push_back(mCommandGraph);
 
@@ -812,7 +814,11 @@ namespace MWRender
         if (Settings::shadows().mTerrainShadows)
             children.push_back(mTerrainView->node());
         if (exterior && Settings::shadows().mObjectShadows)
+        {
             children.push_back(mScene->getObjects());
+            if (sObjectPaging)
+                children.push_back(vsg::ref_ptr<vsg::Node>(sObjectPaging->node()));
+        }
         if (Settings::shadows().mActorShadows)
             children.push_back(mScene->getActors());
         if (Settings::shadows().mPlayerShadows)
@@ -844,22 +850,31 @@ namespace MWRender
         mWaterScene->children.clear();
         updateWaterPasses();
         mSimpleWater->setEnabled(mRenderModes[Render_Water]);
-        if (mRenderModes[Render_Sky] && !Misc::isSwitchedOff("sky"))
+        const bool sky = mRenderModes[Render_Sky] && !Misc::isSwitchedOff("sky");
+        if (sky)
+            mWaterScene->addChild(Mask_Sky, mWaterSky);
+        // The frame starts with the solid buildings, then come the ground and the sky, so less of them has to be shaded.
+        // Everything that may be transparent has to come after these three.
+        if (mRenderModes[Render_Scene])
+        {
+            if (!Misc::isSwitchedOff("objects"))
+                mSceneRoot->addChild(StaticBatches::Chunks::create());
+            if (mRenderModes[Render_Terrain] && !Misc::isSwitchedOff("terrain"))
+            {
+                mSceneRoot->addChild(mTerrainView->node());
+                mWaterScene->addChild(Mask_Terrain, mTerrainView->node());
+            }
+        }
+        if (sky)
         {
             mSceneRoot->addChild(mSky->node());
             if (auto precipitation = mSky->precipitationNode())
                 mSceneRoot->addChild(precipitation);
-            mWaterScene->addChild(Mask_Sky, mWaterSky);
         }
         if (!mRenderModes[Render_Scene])
         {
             mSceneRoot->addChild(mDebugView->node());
             return;
-        }
-        if (mRenderModes[Render_Terrain] && !Misc::isSwitchedOff("terrain"))
-        {
-            mSceneRoot->addChild(mTerrainView->node());
-            mWaterScene->addChild(Mask_Terrain, mTerrainView->node());
         }
         if (!Misc::isSwitchedOff("player"))
         {
@@ -2018,6 +2033,8 @@ namespace MWRender
             }
             else if (it->first == "Shadows" && it->second == "sun direction step")
                 mShadow->setSunStep(Settings::Manager::getFloat("sun direction step", "Shadows"));
+            else if (it->first == "Shadows" && it->second == "maximum shadow map distance")
+                mShadow->setMaxDistance(Settings::Manager::getFloat("maximum shadow map distance", "Shadows"));
             else if (it->first == "Shadows"
                 && (it->second == "terrain shadows" || it->second == "object shadows" || it->second == "actor shadows"
                     || it->second == "player shadows" || it->second == "enable indoor shadows"))

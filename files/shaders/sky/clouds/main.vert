@@ -4,6 +4,7 @@ layout(constant_id=0) const int numUvSets=1;
 
 #include "lib/material/descriptors_vert.glsl"
 #include "lib/pushconstants.glsl"
+#include "sky/depth.glsl"
 #include "lib/attributes.glsl"
 
 layout(location=0) out Outputs
@@ -16,6 +17,7 @@ out gl_PerVertex{ vec4 gl_Position; };
 void main()
 {
     gl_Position = pc.projection * (pc.modelview * vec4(inVertex, 1.0));
+    gl_Position.z = skyDepth * gl_Position.w;
     if (gl_VertexIndex>= 49 && gl_VertexIndex <= 64)
         vert_out.color.a = 0.f; // bottom-most row
     else if (gl_VertexIndex >= 33 && gl_VertexIndex <= 48)

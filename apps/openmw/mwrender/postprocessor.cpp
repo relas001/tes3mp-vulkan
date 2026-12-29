@@ -154,9 +154,11 @@ void main()
 )glsl";
 
         // Must stay compatible with the render pass of the window, dependencies included, so that the pipelines of
-        // the world fit both. That's why the images are synchronized with barriers around the pass.
-        vsg::ref_ptr<vsg::RenderPass> createScenePass(
-            vsg::Device* device, VkSampleCountFlagBits samples, VkFormat colorFormat)
+        // the world fit both. That's why the images are synchronized with barriers around the pass. Nothing reads the
+        // depth afterwards if the pass draws into the window.
+        vsg::ref_ptr<vsg::RenderPass> createScenePass(vsg::Device* device, VkSampleCountFlagBits samples,
+            VkFormat colorFormat, VkImageLayout finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VkAttachmentStoreOp storeDepth = VK_ATTACHMENT_STORE_OP_STORE)
         {
             const VkFormat depthFormat = Render::compatibleDepthFormat;
             vsg::RenderPass::Attachments attachments;
@@ -165,8 +167,8 @@ void main()
             if (samples == VK_SAMPLE_COUNT_1_BIT)
             {
                 attachments = { attachment(colorFormat, samples, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE,
-                                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
-                    attachment(depthFormat, samples, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE,
+                                    finalLayout),
+                    attachment(depthFormat, samples, VK_ATTACHMENT_LOAD_OP_CLEAR, storeDepth,
                         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) };
                 subpass.colorAttachments = { { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } };
                 subpass.depthStencilAttachments = { { 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL } };
@@ -176,11 +178,11 @@ void main()
                 attachments = { attachment(colorFormat, samples, VK_ATTACHMENT_LOAD_OP_CLEAR,
                                     VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
                     attachment(colorFormat, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-                        VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
+                        VK_ATTACHMENT_STORE_OP_STORE, finalLayout),
                     attachment(depthFormat, samples, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE,
                         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
-                    attachment(depthFormat, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-                        VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) };
+                    attachment(depthFormat, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE, storeDepth,
+                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) };
                 subpass.colorAttachments = { { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } };
                 subpass.resolveAttachments = { { 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } };
                 subpass.depthStencilAttachments = { { 2, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL } };
@@ -195,14 +197,86 @@ void main()
         }
     }
 
+    // Draws the world into the image of the window that is shown next
+    class PostProcessor::WindowSceneGraph : public vsg::Inherit<vsg::RenderGraph, WindowSceneGraph>
+    {
+    public:
+        vsg::ref_ptr<const vsg::RenderGraph> sceneGraph; // the usual one
+        // For the framebuffer, the image of the window takes the place of the resolved color
+        vsg::ImageViews attachments;
+        size_t windowAttachment = 0;
+        std::vector<vsg::ref_ptr<vsg::Framebuffer>> framebuffers; // for each image of the window
+
+        // vsg::Inherit would only visit the children
+        void accept(vsg::RecordTraversal& visitor) const override { vsg::RenderGraph::accept(visitor); }
+
+        // Returns false if the world has another size than the window
+        bool selectImage()
+        {
+            const VkExtent2D& extent = sceneGraph->renderArea.extent;
+            const VkExtent2D& windowExtent = window->extent2D();
+            const size_t index = window->imageIndex();
+            if (index >= window->numFrames() || extent.width != windowExtent.width
+                || extent.height != windowExtent.height)
+                return false;
+            framebuffers.resize(window->numFrames());
+            auto& target = framebuffers[index];
+            // The window replaces its images if vsync is changed, for example
+            const auto image = window->imageView(index);
+            if (!target || target->getAttachments()[windowAttachment] != image)
+            {
+                attachments[windowAttachment] = image;
+                target = vsg::Framebuffer::create(renderPass, attachments, extent.width, extent.height, 1);
+            }
+            framebuffer = target;
+            renderArea = sceneGraph->renderArea;
+            clearValues = sceneGraph->clearValues;
+            contents = sceneGraph->contents;
+            return true;
+        }
+    };
+
+    // The first child draws the world into its own image, the second one straight into the window
+    class PostProcessor::SceneTarget : public vsg::Inherit<vsg::Group, SceneTarget>
+    {
+    public:
+        vsg::ref_ptr<WindowSceneGraph> windowGraph;
+        bool onlyCopied = false; // nothing changes the image after the world is drawn
+
+        // Decided while the frame is recorded, because the size of the window may have changed since the last update
+        void accept(vsg::RecordTraversal& visitor) const override
+        {
+            mIsWindow = onlyCopied && windowGraph && windowGraph->selectImage();
+            children[mIsWindow ? 1 : 0]->accept(visitor);
+        }
+
+        bool isWindow() const { return mIsWindow; }
+
+    private:
+        mutable bool mIsWindow = false;
+    };
+
+    // Recorded by the same thread after the world
+    class PostProcessor::OutputPass : public vsg::Inherit<vsg::Group, OutputPass>
+    {
+    public:
+        vsg::ref_ptr<const SceneTarget> scene;
+
+        void accept(vsg::RecordTraversal& visitor) const override
+        {
+            if (!scene->isWindow())
+                traverse(visitor);
+        }
+    };
+
     PostProcessor::PostProcessor(vsg::ref_ptr<vsg::Context> context, VkSampleCountFlagBits samples,
         const VkExtent2D& extent, vsg::ref_ptr<const vsg::Options> shaderOptions, const VFS::Manager& vfs,
-        vsg::ref_ptr<const vsg::Options> textureOptions, vsg::ref_ptr<vsg::BufferInfo> sceneLights,
+        vsg::ref_ptr<const vsg::Options> imageOptions, vsg::ref_ptr<vsg::BufferInfo> sceneLights,
         vsg::ref_ptr<vsg::ImageInfo> shadowMap)
         : mContext(context)
         , mVFS(vfs)
         , mShaderOptions(shaderOptions)
-        , mTextureOptions(textureOptions)
+        , mImageOptions(imageOptions)
         , mSceneLights(sceneLights)
         , mShadowMap(shadowMap)
         , mSamples(samples)
@@ -226,6 +300,8 @@ void main()
                                          | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                                      0),
             mSceneGraph, vsg::ref_ptr<vsg::Node>() };
+        mSceneTarget = SceneTarget::create();
+        mSceneTarget->children = { mScenePass };
 
         mSampler = vsg::Sampler::create();
         mSampler->minFilter = mSampler->magFilter = VK_FILTER_NEAREST;
@@ -280,8 +356,8 @@ void main()
         {
             mTimer = std::make_unique<GpuTimer>(mContext->device, 3 + 4 * PostChain::sMaxTimedPasses);
             mTimerStart = mTimer->begin();
-            mTimerAfterOutput = mTimer->mark(1, "output");
-            mTimerAfterScene = mTimer->mark(2, "scene");
+            mTimerAfterScene = mTimer->mark(1, "scene");
+            mTimerAfterOutput = mTimer->mark(GpuTimer::sLastMark, "output");
         }
         else
         {
@@ -431,7 +507,7 @@ void main()
         if (mSceneLights && mSceneLights->data)
             options.maxPointLights = static_cast<uint32_t>(mSceneLights->data->valueCount() / 2);
         mChain = std::make_unique<PostChain>(
-            mContext, mVFS, mTextureOptions, names, options, mSceneLights, mShadowMap, mHdr);
+            mContext, mVFS, mImageOptions, names, options, mSceneLights, mShadowMap, mHdr);
         if (mChain->empty() && !mHdr)
             mChain.reset();
         else
@@ -443,7 +519,7 @@ void main()
     {
         mChainPass->children.clear();
         // Only needed by effects that jitter the frame (TAA)
-        mMotionActive = mChain && mChain->jitterWanted();
+        mMotionActive = mChain && mChain->usesJitter();
         if (mMotionActive && mMotionPass)
             mChainPass->children.push_back(mMotionPass);
         if (mChain)
@@ -613,6 +689,11 @@ void main()
         }
         mSceneGraph->framebuffer = vsg::Framebuffer::create(mRenderPass, attachments, extent.width, extent.height, 1);
         mSceneGraph->renderArea = { { 0, 0 }, extent };
+        if (const auto& windowGraph = mSceneTarget->windowGraph)
+        {
+            windowGraph->attachments = attachments;
+            windowGraph->framebuffers.clear();
+        }
         applyClearValues();
 
         // Make the resolved color and depth readable for the shaders
@@ -728,6 +809,7 @@ void main()
             mOutputSets[mEnlarged.get()] = outputSet(mEnlarged);
         mOutputImage = mColor.get();
         selectOutput();
+        selectTarget();
         updateAutoExposureFlag();
         // One for every image that can be shown
         mBloomCommands.clear();
@@ -922,6 +1004,48 @@ void main()
         return commands;
     }
 
+    void PostProcessor::setWindowGraph(vsg::ref_ptr<vsg::RenderGraph> windowGraph, VkImageLayout presentLayout)
+    {
+        mOutputPass = OutputPass::create();
+        mOutputPass->scene = mSceneTarget;
+        mOutputPass->children = { windowGraph };
+        if (mHdr || !windowGraph->window || windowGraph->window->surfaceFormat().format != Render::sceneColorFormat)
+            return;
+
+        auto graph = WindowSceneGraph::create();
+        graph->window = windowGraph->window;
+        graph->renderPass = createScenePass(mContext->device, mSamples, Render::sceneColorFormat, presentLayout,
+            VK_ATTACHMENT_STORE_OP_DONT_CARE);
+        graph->windowResizeHandler = nullptr;
+        graph->viewportStateHint = mSceneGraph->viewportStateHint;
+        graph->children = mSceneGraph->children;
+        graph->sceneGraph = mSceneGraph;
+        graph->attachments = mSceneGraph->framebuffer->getAttachments();
+        graph->windowAttachment = mSamples == VK_SAMPLE_COUNT_1_BIT ? 0 : 1;
+        auto pass = vsg::Group::create();
+        pass->children = { mScenePass->children[0], graph };
+        mSceneTarget->windowGraph = graph;
+        mSceneTarget->addChild(pass);
+        selectTarget();
+    }
+
+    vsg::ref_ptr<vsg::Node> PostProcessor::scenePass() const
+    {
+        return mSceneTarget;
+    }
+
+    vsg::ref_ptr<vsg::Node> PostProcessor::outputPass() const
+    {
+        return mOutputPass;
+    }
+
+    void PostProcessor::selectTarget()
+    {
+        const auto& params = (*mGammaContrast)[0];
+        mSceneTarget->onlyCopied
+            = !mHdr && !mChain && !upscaling() && params.x == 1.f && params.y == 1.f && params.z <= 0.f;
+    }
+
     // What has to be done to the image before the output pass, and which one the window shows then
     void PostProcessor::selectOutput()
     {
@@ -1067,6 +1191,7 @@ void main()
             mTimer->report();
             mTimer->newFrame();
         }
+        selectTarget();
         if (mMotionActive)
             updateMotion(data);
         if (!mChain)

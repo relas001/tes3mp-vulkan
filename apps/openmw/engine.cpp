@@ -1016,6 +1016,9 @@ void OMW::Engine::prepareEngine (Settings::Manager & settings)
     // Create sound system
     mEnvironment.setSoundManager (new MWSound::SoundManager(mVFS.get(), mUseSound));
 
+    // The world doesn't exist yet, but the video and the loading screen want to be seen
+    mRenderEngine->startInterface(window->node());
+
     if (!mSkipMenu)
     {
         const std::string& logo = Fallback::Map::getString("Movies_Company_Logo");
@@ -1111,7 +1114,8 @@ void OMW::Engine::go()
     // Create encoder
     mEncoder = new ToUTF8::Utf8Encoder(mEncoding);
 
-    mEnvironment.setFrameRateLimit(Settings::Manager::getFloat("framerate limit", "Video"));
+    mEnvironment.setFrameRateLimit(Settings::Manager::getFloat("framerate limit", "Video"),
+        Settings::Manager::getFloat("background framerate limit", "Video"));
 
     prepareEngine (settings);
 
@@ -1186,7 +1190,7 @@ void OMW::Engine::go()
         mEnvironment.getWorld()->getRenderManager().onFrame(static_cast<float>(dt));
     };
 
-    mRenderEngine->loop(frameCallback, mEnvironment.getFrameRateLimit());
+    mRenderEngine->loop(frameCallback, [this] { return mEnvironment.getFrameRateLimit(); });
 
     // Save user settings
     settings.saveUser(settingspath);

@@ -1,4 +1,5 @@
 #include "lib/pushconstants.glsl"
+#include "sky/depth.glsl"
 
 layout(location = 0) in vec3 inVertex;
 
@@ -12,6 +13,7 @@ out gl_PerVertex{ vec4 gl_Position; };
 void main()
 {
     gl_Position = pc.projection * (pc.modelview * vec4(inVertex, 1.0));
+    gl_Position.z = skyDepth * gl_Position.w;
 
     // this is a cylinder, so every second vertex belongs to the bottom-most row
     if (gl_VertexIndex%2 == 1)

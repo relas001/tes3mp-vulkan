@@ -1,4 +1,5 @@
 #include "lib/pushconstants.glsl"
+#include "sky/depth.glsl"
 
 layout(location=0) out Outputs
 {
@@ -12,4 +13,5 @@ void main()
     vert_out.texCoord = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2)*0.5;
     vec3 vertex = vec3(vert_out.texCoord-0.5, 0.0);
     gl_Position = pc.projection * (pc.modelview * vec4(vertex, 1.0));
+    gl_Position.z = skyDepth * gl_Position.w;
 }

@@ -15,12 +15,14 @@ namespace MWRender
     public:
         Shadow(vsg::Context& ctx, bool supportsDepthClamp);
         ~Shadow();
-        // Called before every frame, but after the camera and the depth range of the scene data are set
+        // Called before every frame, but after the camera, the projection and the depth range of the scene data are set
         void update(
             const vsg::LookAt& camera, Pipeline::Data::Scene& data, const vsg::vec3& lightPos, bool interior);
         // View mask of the cascades
         vsg::Mask casterMask() const;
         void setSunStep(float degrees);
+        // 0 = as far as the view distance
+        void setMaxDistance(float distance) { mMaxDistance = distance; }
         vsg::Descriptor* shadowMap();
         // False if the map is only drawn for post-processing effects. The world shaders don't read it then.
         bool surfaceShadows() const { return mSurfaceShadows; }

@@ -98,5 +98,6 @@ void main()
         if (previous.w > 0.0)
             motion = (previous.xy / previous.w - (ndc - params.jitterSize.xy)) * 0.5 * size;
     }
-    imageStore(motionImage, pixel, vec4(motion, 0.0, 0.0));
+    // The images of the effects start at the bottom
+    imageStore(motionImage, ivec2(pixel.x, int(size.y) - 1 - pixel.y), vec4(motion.x, -motion.y, 0.0, 0.0));
 }

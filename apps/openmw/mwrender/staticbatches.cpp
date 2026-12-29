@@ -861,6 +861,9 @@ namespace MWRender::StaticBatches
         MainView sMainView;
         vsg::ref_ptr<vsg::Device> sDevice;
         Started sStarted;
+        // The last frame of sStarted that was drawn. Its command buffers can only be used once, but not every frame has
+        // a start(), and the next one may be recorded by another thread.
+        std::atomic<uint64_t> sDrawnFrame{ 0 };
         std::vector<Worker> sWorkers;
         std::vector<std::thread> sThreads;
         std::atomic<bool> sQuit{ false };
@@ -1356,6 +1359,7 @@ namespace MWRender::StaticBatches
         sWorkers.clear();
         beginUpdate();
         sStarted = {};
+        sDrawnFrame = 0;
         sMainView = {};
         sDevice = nullptr;
     }
@@ -1365,8 +1369,8 @@ namespace MWRender::StaticBatches
         // Draws the chunks of start(), if this is the main view
         bool drawStarted(vsg::RecordTraversal& visitor)
         {
-            thread_local uint64_t drawnFrame = 0;
-            if (!sStarted.active || drawnFrame == sStarted.frame || vsgUtil::TransparentRecording::active())
+            if (!sStarted.active || sDrawnFrame.load(std::memory_order_relaxed) == sStarted.frame
+                || vsgUtil::TransparentRecording::active())
                 return false;
             ViewData view;
             const ViewData& started = sStarted.view;
@@ -1376,7 +1380,7 @@ namespace MWRender::StaticBatches
                 || view.rules.minimumRatio != started.rules.minimumRatio || !(view.projection == started.projection)
                 || !(view.view == started.view))
                 return false;
-            drawnFrame = sStarted.frame;
+            sDrawnFrame.store(sStarted.frame, std::memory_order_relaxed);
 
             work(sStarted.wake, sWorkers[0]);
             waitFinished(sStarted.count);
@@ -1460,9 +1464,15 @@ namespace MWRender::StaticBatches
             vsgUtil::PublishedSwitch::accept(visitor);
     }
 
-    void Cells::accept(vsg::RecordTraversal& visitor) const
+    void Chunks::accept(vsg::RecordTraversal& visitor) const
     {
         sChunksDrawn = drawStarted(visitor);
+    }
+
+    void Cells::accept(vsg::RecordTraversal& visitor) const
+    {
+        if (!sChunksDrawn)
+            sChunksDrawn = drawStarted(visitor);
         vsgUtil::PublishedSwitch::accept(visitor);
         sChunksDrawn = false;
     }

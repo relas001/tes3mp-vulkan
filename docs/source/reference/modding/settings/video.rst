@@ -159,6 +159,20 @@ in the sense that enabling vertical sync limits the frame rate to the refresh ra
 Choosing to limit the frame rate using this setting instead of vsync may reduce input lag
 due to the game not having to wait for the vertical blanking interval.
 
+background framerate limit
+--------------------------
+
+:Type:		floating point
+:Range:		>= 0.0
+:Default:	30
+
+This setting determines the maximum frame rate in frames per second while another program has the focus,
+for example after Alt+Tab.
+The game goes on, but it leaves the graphics card to the other programs.
+If this setting is 0.0, the frame rate limit is the same as with the focus.
+
+This setting can only be configured by editing the settings configuration file.
+
 contrast
 --------
 

@@ -106,15 +106,23 @@ namespace MWRender
         // shadowMap may be null.
         PostProcessor(vsg::ref_ptr<vsg::Context> context, VkSampleCountFlagBits samples, const VkExtent2D& extent,
             vsg::ref_ptr<const vsg::Options> shaderOptions, const VFS::Manager& vfs,
-            vsg::ref_ptr<const vsg::Options> textureOptions, vsg::ref_ptr<vsg::BufferInfo> sceneLights,
+            vsg::ref_ptr<const vsg::Options> imageOptions, vsg::ref_ptr<vsg::BufferInfo> sceneLights,
             vsg::ref_ptr<vsg::ImageInfo> shadowMap = {});
         ~PostProcessor();
 
         // The view of the world goes in here
         vsg::ref_ptr<vsg::RenderGraph> sceneGraph() const { return mSceneGraph; }
 
+        // The render graph of the window with output() in it. The world is drawn straight into the window as long as
+        // the output pass would only copy the image. Has to be called after the view of the world is set and before
+        // scenePass() and outputPass() are used.
+        void setWindowGraph(vsg::ref_ptr<vsg::RenderGraph> windowGraph, VkImageLayout presentLayout);
+
         // sceneGraph() with the barriers around it, this is what the command graph gets
-        vsg::ref_ptr<vsg::Group> scenePass() const { return mScenePass; }
+        vsg::ref_ptr<vsg::Node> scenePass() const;
+
+        // The window graph for the command graph
+        vsg::ref_ptr<vsg::Node> outputPass() const;
 
         // The effects, goes right after scenePass()
         vsg::ref_ptr<vsg::Node> chainPass() const { return mChainPass; }
@@ -199,6 +207,7 @@ namespace MWRender
         bool tonemapFirst() const { return mHdr && (upscaling() || (*mGammaContrast)[0].z > 0.f); }
         vsg::ref_ptr<vsg::Commands> createTonemapCommands(vsg::ref_ptr<vsg::ImageView> source);
         void selectOutput();
+        void selectTarget();
         void applyClearValues();
         vsg::Descriptors outputDescriptors(vsg::ref_ptr<vsg::ImageView> image);
         vsg::ref_ptr<vsg::BindDescriptorSet> outputSet(vsg::ref_ptr<vsg::ImageView> image);
@@ -206,7 +215,7 @@ namespace MWRender
         vsg::ref_ptr<vsg::Context> mContext;
         const VFS::Manager& mVFS;
         vsg::ref_ptr<const vsg::Options> mShaderOptions;
-        vsg::ref_ptr<const vsg::Options> mTextureOptions;
+        vsg::ref_ptr<const vsg::Options> mImageOptions;
         vsg::ref_ptr<vsg::BufferInfo> mSceneLights;
         vsg::ref_ptr<vsg::ImageInfo> mShadowMap;
         VkSampleCountFlagBits mSamples;
@@ -217,6 +226,11 @@ namespace MWRender
         vsg::ref_ptr<vsg::RenderPass> mRenderPass;
         vsg::ref_ptr<vsg::RenderGraph> mSceneGraph;
         vsg::ref_ptr<vsg::Group> mScenePass;
+        class WindowSceneGraph;
+        class SceneTarget;
+        class OutputPass;
+        vsg::ref_ptr<SceneTarget> mSceneTarget; // mScenePass or the pass that draws into the window
+        vsg::ref_ptr<OutputPass> mOutputPass;
         vsg::ref_ptr<vsg::ImageView> mColor; // resolved color of the world
         vsg::ref_ptr<vsg::ImageView> mDepth; // resolved depth, reversed
 

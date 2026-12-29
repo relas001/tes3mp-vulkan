@@ -62,7 +62,6 @@ namespace Resource
         add("cShadowMapCount", std::clamp(Settings::Manager::getInt("number of shadow maps", "Shadows"), 1, 4), source);
         add("cBlockerSamples", std::clamp(Settings::Manager::getInt("blocker samples", "Shadows"), 0, 16), source);
         add("cShadowSamples", Settings::Manager::getInt("pcf samples", "Shadows"), source);
-        add("cShadowMaxDist", Settings::Manager::getFloat("maximum shadow map distance", "Shadows"), source);
         add("cShadowFadeStart", Settings::Manager::getFloat("shadow fade start", "Shadows"), source);
         if (Settings::Manager::getBool("enable debug hud", "Shadows"))
             source << "#define DEBUG_SHADOW 1\n";

@@ -1,12 +1,15 @@
 #ifndef VSGOPENMW_VIEW_SHADOW_H
 #define VSGOPENMW_VIEW_SHADOW_H
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <vector>
 
 #include <vsg/app/RenderGraph.h>
 #include <vsg/app/View.h>
+#include <vsg/app/ViewMatrix.h>
+#include <vsg/maths/vec2.h>
 #include <vsg/nodes/Switch.h>
 
 #include <components/vsgutil/cullnode.hpp>
@@ -22,6 +25,9 @@ namespace View
      * The shadow maps of the sun. Each one is a square around the camera, larger than the one before. The nearest map
      * is drawn in every frame. The others take turns, far shadows don't change much within a few frames. A map keeps
      * the matrix it was drawn with, so the shadows stay where they are when the camera moves.
+     *
+     * Objects whose shadow can't reach the picture are left out. A map that stays for a few frames has some more of them
+     * at the sides, and it is drawn earlier if the camera turns beyond that.
      */
     class Shadow
     {
@@ -35,6 +41,7 @@ namespace View
             vsg::ref_ptr<vsgUtil::CullScope> casters;
             vsg::dmat4 worldToMap;
             vsg::dvec3 eye;
+            std::array<vsg::dvec3, 4> sides; // of the part of the world that has its shadows in the map
             double radius = 0.0;
             bool valid = false;
             bool cleared = false; // drawn at least once
@@ -60,8 +67,10 @@ namespace View
         // Everything that casts shadows. If it's empty, there are none.
         void setCasters(const vsg::Group::Children& casters);
 
-        // Selects the maps to draw in this frame. The distances say how far each map reaches.
-        void update(const vsg::dvec3& eye, const vsg::dvec3& lightDirection, const std::vector<double>& distances);
+        // Selects the maps to draw in this frame. The tangents belong to half the angle of view, horizontal and
+        // vertical. The distances say how far each map reaches.
+        void update(const vsg::LookAt& camera, const vsg::dvec2& tangents, const vsg::dvec3& lightDirection,
+            const std::vector<double>& distances);
         // Fills in the data the shaders need to read the maps. Shadows end after the maximum length, 0 = never.
         void apply(const vsg::dmat4& invView, float maxLength, Pipeline::Data::Scene& data) const;
 

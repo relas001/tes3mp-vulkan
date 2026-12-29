@@ -798,6 +798,7 @@ namespace MWGui
                 else
                     mEngine->frame();
 
+                frameRateLimiter.setLimit(MWBase::Environment::get().getFrameRateLimit());
                 frameRateLimiter.limit();
             }
         }
@@ -1992,6 +1993,7 @@ namespace MWGui
                 mEngine->frame();
             }
 
+            frameRateLimiter.setLimit(MWBase::Environment::get().getFrameRateLimit());
             frameRateLimiter.limit();
         }
         mVideoWidget->stop();

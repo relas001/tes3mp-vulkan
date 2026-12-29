@@ -49,6 +49,15 @@ namespace MWRender::StaticBatches
         void accept(vsg::RecordTraversal& visitor) const override;
     };
 
+    // Only the chunks, for the main view. This way they can be drawn before the ground, which they hide a lot of. Cells
+    // leaves them out then.
+    class Chunks : public vsg::Inherit<vsg::Node, Chunks>
+    {
+    public:
+        using Inherit::accept;
+        void accept(vsg::RecordTraversal& visitor) const override;
+    };
+
     // These four belong to the main thread, and only while nothing is being recorded.
     // beginUpdate() comes first. The threads don't use the lists any more after that.
     void beginUpdate();

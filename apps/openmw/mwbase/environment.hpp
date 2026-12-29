@@ -45,6 +45,7 @@ namespace MWBase
             Resource::ResourceSystem *mResourceSystem;
             float mFrameDuration;
             float mFrameRateLimit;
+            float mBackgroundFrameRateLimit;
 
             Environment (const Environment&);
             ///< not implemented
@@ -81,8 +82,9 @@ namespace MWBase
             void setFrameDuration (float duration);
             ///< Set length of current frame in seconds.
 
-            void setFrameRateLimit(float frameRateLimit);
+            void setFrameRateLimit(float frameRateLimit, float backgroundFrameRateLimit);
             float getFrameRateLimit() const;
+            ///< The limit is lower while another program has the focus, so it has to be asked for in every frame.
 
             World *getWorld() const;
 

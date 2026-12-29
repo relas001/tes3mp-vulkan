@@ -34,6 +34,68 @@ namespace
     constexpr uint32_t sTurn[] = { 0, 1, 2, 0 };
     // At low frame rates they are drawn more often
     constexpr auto sMaxAge = std::chrono::milliseconds(50);
+    // How far the camera can turn, in degrees, and move, as a part of the radius, before a map has to be drawn again
+    constexpr double sTurnMargin[] = { 0.0, 10.0, 20.0, 20.0 };
+    constexpr double sMoveMargin = 0.05;
+    // The filters read a few texels around a position, and the first person hands have an angle of view of their own
+    constexpr double sTexelMargin = 8.0;
+    constexpr double sNearMargin = 128.0;
+
+    // The sides of the view are planes through the eye with their normals pointing inwards. The edges point away from
+    // the eye, edge i is between the sides i and i + 1.
+    struct ViewShape
+    {
+        vsg::dvec3 forward;
+        std::array<vsg::dvec3, 4> sides;
+        std::array<vsg::dvec3, 4> edges;
+
+        ViewShape(const vsg::LookAt& view, const vsg::dvec2& tangents, double margin)
+        {
+            const auto widen = [margin](double tangent) {
+                return std::tan(std::min(std::atan(tangent) + vsg::radians(margin), vsg::radians(85.0)));
+            };
+            const double x = margin > 0.0 ? widen(tangents.x) : tangents.x;
+            const double y = margin > 0.0 ? widen(tangents.y) : tangents.y;
+            forward = vsg::normalize(view.center - view.eye);
+            const vsg::dvec3 side = vsg::normalize(vsg::cross(forward, view.up));
+            const vsg::dvec3 up = vsg::cross(side, forward);
+            sides = { vsg::normalize(forward * x - side), vsg::normalize(forward * y - up),
+                vsg::normalize(forward * x + side), vsg::normalize(forward * y + up) };
+            edges = { forward + side * x + up * y, forward - side * x + up * y, forward - side * x - up * y,
+                forward + side * x - up * y };
+        }
+
+        bool isInside(const std::array<vsg::dvec3, 4>& otherSides) const
+        {
+            for (const auto& side : otherSides)
+                for (const auto& edge : edges)
+                    if (vsg::dot(side, edge) < 0.0)
+                        return false;
+            return true;
+        }
+
+        // The planes around everything that can throw a shadow into the view: the view itself, stretched towards the
+        // sun. Sides that face away from the sun are replaced by planes from the edges to the sun.
+        void casterPlanes(
+            const vsg::dvec3& eye, const vsg::dvec3& sun, double margin, std::vector<vsg::dvec4>& planes) const
+        {
+            const auto add = [&](const vsg::dvec3& normal) {
+                planes.emplace_back(normal, margin - vsg::dot(normal, eye));
+            };
+            for (size_t i = 0; i < sides.size(); ++i)
+            {
+                const bool keep = vsg::dot(sides[i], sun) >= 0.0;
+                if (keep)
+                    add(sides[i]);
+                if (keep == (vsg::dot(sides[(i + 1) % sides.size()], sun) >= 0.0))
+                    continue;
+                const vsg::dvec3 normal = vsg::cross(edges[i], sun);
+                const double length = vsg::length(normal);
+                if (length > 1e-6)
+                    add(normal / (vsg::dot(normal, forward) < 0.0 ? -length : length));
+            }
+        }
+    };
 
     vsg::ref_ptr<vsg::RenderPass> createDepthRenderPass(vsg::Device* device, VkFormat format)
     {
@@ -266,12 +328,16 @@ namespace View
         }
     }
 
-    void Shadow::update(const vsg::dvec3& eye, const vsg::dvec3& lightDirection, const std::vector<double>& distances)
+    void Shadow::update(const vsg::LookAt& camera, const vsg::dvec2& tangents, const vsg::dvec3& lightDirection,
+        const std::vector<double>& distances)
     {
         ++mFrame;
         const auto now = std::chrono::steady_clock::now();
-        // The depth range is the same for all maps, so each of them is valid for everything inside its square
-        const double depthRadius = distances.back() * 1.02;
+        const vsg::dvec3& eye = camera.eye;
+        const ViewShape visible(camera, tangents, 0.0);
+        // The depth range is the same for all maps, so each of them is valid for everything inside its square. The light
+        // comes at an angle, so a square contains things that are farther away than its sides.
+        const double depthRadius = distances.back() * 1.5;
         // With depth clamp everything between the sun and the map casts a shadow. Without it there has to be some extra
         // space.
         const double zNear = mDepthClamp ? 0.0 : -2.0 * depthRadius;
@@ -286,7 +352,8 @@ namespace View
             const bool draw = !cascade.cleared
                 || (mActive
                     && (mFrame % sPeriod[i] == sTurn[i] || !cascade.valid || cascade.radius != radius
-                        || now - cascade.drawn > sMaxAge || vsg::length(eye - cascade.eye) > radius * 0.05));
+                        || now - cascade.drawn > sMaxAge || vsg::length(eye - cascade.eye) > radius * sMoveMargin
+                        || !visible.isInside(cascade.sides)));
             cascade.pass->children[0].mask = draw ? vsg::MASK_ALL : vsg::MASK_OFF;
             if (!draw)
                 continue;
@@ -307,7 +374,20 @@ namespace View
             *cascade.lookAt = vsg::LookAt(center - forward * depthRadius, center, up);
             *cascade.ortho = vsg::Orthographic(-radius, radius, -radius, radius, zNear, zFar);
             const vsg::dmat4 clipSpaceToUv(0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 0.5, 0.0, 1.0);
-            cascade.worldToMap = clipSpaceToUv * cascade.ortho->transform() * cascade.lookAt->transform();
+            const vsg::dmat4 lightView = cascade.lookAt->transform();
+            cascade.worldToMap = clipSpaceToUv * cascade.ortho->transform() * lightView;
+
+            const ViewShape shape(camera, tangents, sTurnMargin[i]);
+            const double margin
+                = sNearMargin + sTexelMargin * texel + (sTurnMargin[i] > 0.0 ? sMoveMargin * radius : 0.0);
+            auto& planes = cascade.casters->clipPlanes;
+            planes.clear();
+            shape.casterPlanes(eye, lightDirection, margin, planes);
+            const vsg::dmat4 lightToWorld = vsg::inverse(lightView);
+            for (auto& plane : planes)
+                plane = plane * lightToWorld;
+
+            cascade.sides = shape.sides;
             cascade.eye = eye;
             cascade.radius = radius;
             cascade.valid = mActive;

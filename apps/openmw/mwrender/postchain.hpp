@@ -40,15 +40,16 @@ namespace MWRender
     // Effects can be disabled inside, outside, under water or above it. So the chain is built in four variants, and
     // update() only switches between them: descriptor sets must not be rebuilt while a frame is being recorded.
     // Pipelines, images and buffers are shared by all variants.
-    // Not supported: normals (pass_normals), distortion, mipmaps of render targets, compute passes, sampler_1d.
-    // Files for sampler_3d have to be uncompressed DDS. What can't be loaded is reported in the log.
+    // Normals (pass_normals) are calculated from the depth.
+    // Not supported: distortion, mipmaps of render targets, compute passes, sampler_1d. Files for sampler_3d have to
+    // be uncompressed DDS. What can't be loaded is reported in the log.
     class PostChain
     {
     public:
         // lights and shadowMap may be null. With hdr the scene has a floating point image, so the images between the
         // effects need it too and the average brightness is always measured. An effect can also ask for it itself.
         PostChain(vsg::ref_ptr<vsg::Context> context, const VFS::Manager& vfs,
-            vsg::ref_ptr<const vsg::Options> textureOptions, const std::vector<std::string>& names,
+            vsg::ref_ptr<const vsg::Options> imageOptions, const std::vector<std::string>& names,
             const fx::BuildOptions& options, vsg::ref_ptr<vsg::BufferInfo> lights,
             vsg::ref_ptr<vsg::ImageInfo> shadowMap, bool hdr);
         ~PostChain();
@@ -78,6 +79,8 @@ namespace MWRender
 
         // An effect needs the subpixel offset of the projection (jitter = true)
         bool jitterWanted() const { return mVariant >= 0 && mVariants[static_cast<size_t>(mVariant)].jitter; }
+        // The same for the whole chain, the effects get motion vectors then
+        bool usesJitter() const;
 
         // An effect reads the shadow map. This is about the whole chain and not the active variant, otherwise the
         // shadow scene would be rebuilt every time the player dives.
@@ -137,7 +140,26 @@ namespace MWRender
         vsg::ref_ptr<vsg::Node> buildPass(LoadedTechnique& technique, LoadedPass& pass,
             vsg::ref_ptr<vsg::ImageView> lastShader, vsg::ref_ptr<vsg::ImageView> lastPass,
             vsg::ref_ptr<vsg::ImageView> output);
+        // Draws to one or several images of the same size
+        vsg::ref_ptr<vsg::Node> createGraph(
+            const vsg::ImageViews& outputs, vsg::ref_ptr<vsg::Node> commands, bool load);
         void writeFrameData(const PostFrameData& data);
+
+        // The first and the last pass, see sInputShader
+        void createTurnPipelines();
+        void createTurnedImages();
+        vsg::ref_ptr<vsg::Node> createOutput(vsg::ref_ptr<vsg::ImageView> image);
+        vsg::ref_ptr<vsg::PipelineLayout> mInputLayout;
+        vsg::ref_ptr<vsg::BindGraphicsPipeline> mInputPipeline;
+        vsg::ref_ptr<vsg::vec4Value> mInputParams;
+        vsg::ref_ptr<vsg::Node> mInputNode;
+        vsg::ref_ptr<vsg::PipelineLayout> mOutputLayout;
+        vsg::ref_ptr<vsg::BindGraphicsPipeline> mOutputPipeline;
+        vsg::ref_ptr<vsg::ImageView> mTurnedColor;
+        vsg::ref_ptr<vsg::ImageView> mTurnedDepth;
+        vsg::ref_ptr<vsg::ImageView> mNormals; // only if an effect reads them
+        vsg::ref_ptr<vsg::ImageView> mResult;
+        bool mUsesNormals = false;
 
         // Average brightness of the frame, the same as LuminanceCalculator in OpenMW. The images depend on the size
         // of the frame, so they are created in setInputs().
@@ -159,7 +181,7 @@ namespace MWRender
         GpuTimer* mTimer = nullptr;
         uint32_t mFirstMark = 0;
         const VFS::Manager& mVFS;
-        vsg::ref_ptr<const vsg::Options> mTextureOptions;
+        vsg::ref_ptr<const vsg::Options> mImageOptions;
 
         std::vector<std::unique_ptr<LoadedTechnique>> mTechniques;
         // Images from files are shared by all effects, a LUT can take 100 MB
@@ -174,7 +196,7 @@ namespace MWRender
 
         vsg::ref_ptr<vsg::Sampler> mLinearSampler;
         vsg::ref_ptr<vsg::Sampler> mNearestSampler;
-        vsg::ref_ptr<vsg::ImageInfo> mBlack; // placeholder for normals and distortion
+        vsg::ref_ptr<vsg::ImageInfo> mBlack; // placeholder for distortion
         vsg::ref_ptr<vsg::ImageInfo> mWhite; // placeholder for the average brightness
         vsg::ref_ptr<vsg::vec2Array> mTriangle; // covers the whole screen
         // A copy of the lights with the nearest ones first. It is filled while the world is being recorded and

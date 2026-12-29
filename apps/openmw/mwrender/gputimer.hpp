@@ -21,12 +21,15 @@ namespace MWRender
     public:
         static bool enabled();
 
+        // The last mark of the main graph. A frame only counts when it's there.
+        static constexpr uint32_t sLastMark = 2;
+
         GpuTimer(vsg::ref_ptr<vsg::Device> device, uint32_t maxMarks);
 
         // Resets the marks of this frame and sets mark 0
         vsg::ref_ptr<vsg::Command> begin();
-        // The time since the previous mark gets this label. Mark 1 has to be the last one of the main graph, a
-        // frame only counts when it's there.
+        // The time since the previous mark gets this label. If there was nothing to do between two marks, their
+        // numbers decide which one comes first.
         vsg::ref_ptr<vsg::Command> mark(uint32_t index, const std::string& label);
         // For other command graphs, takes the next free index
         vsg::ref_ptr<vsg::Command> extraMark(const std::string& label);

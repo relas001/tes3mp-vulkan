@@ -85,6 +85,7 @@ set(SHADER_FILES
     sky/clouds/inout.glsl
     sky/clouds/main.frag
     sky/clouds/main.vert
+    sky/depth.glsl
     sky/moon/main.frag
     sky/moon/main.vert
     sky/night/inout.glsl

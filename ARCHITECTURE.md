@@ -65,6 +65,15 @@ The constructor of `RenderManager` creates the passes. The graphics card gets th
 
 The passes of one step have the same `submitOrder`. Which of them comes first can change from frame to frame, so every pass has its own barriers.
 
+The first video and the loading screen for the content files come before all this exists. `Render::Engine::startInterface()` draws only the windows of the game for them.
+
+A few things keep the work of the graphics card small. Please don't undo them by accident:
+
+* The world starts with the solid buildings. The ground and the sky come after them, because the buildings hide a lot of both. Everything that may be transparent has to come after these three, see `RenderManager::updateSceneChildren()`.
+* A shadow map leaves out the objects whose shadow can't reach the picture, see `components/view/shadow`.
+* Distant buildings are merged into large meshes, but only their visible parts are drawn, see `components/vsgutil/mergeddraw`.
+* If no effect or option changes the finished picture, the world is drawn straight into the window, see `PostProcessor::setWindowGraph()`.
+
 Threads
 -------
 
@@ -108,6 +117,7 @@ Models are drawn with `default/main.vert` and `default/main.frag`. Terrain, wate
 * New files have to be added to `files/shaders/CMakeLists.txt`.
 * The C++ code includes some of the files too, for example `lib/view/data.glsl` and `lib/sets.glsl`. That way both sides always have the same structs and numbers.
 * The depth is reversed, 1 is near and 0 is far.
+* Effects (`.omwfx`) are written for OpenGL, where images start at the bottom. `postchain` gives them the picture, the depth and the normals upside down and turns the result back.
 * Like in Morrowind, light is calculated with the colors as they are in the textures. There is no conversion to linear colors.
 
 What is left of the old renderer

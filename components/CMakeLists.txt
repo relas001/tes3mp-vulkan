@@ -335,13 +335,13 @@ add_component_dir (vsgutil
     # Object extensions.
     attachable name id operation image debugmessenger
     # Nodes.
-    setviewportstate projection viewrelative computebin nullbin distancelod
+    setviewportstate projection viewrelative computebin nullbin distancelod mergeddraw
     # Algorithms.
     convert bounds transform computetransform intersectnormal toggle group compilecontext compileop updatethreads arraytexture normalmap scenechange
     # Visitors.
     traverse traversestate nodepath cullnode searchbyname searchbytype cameradistanceintersector arraystate
     # I/O.
-    cache virtualfile imageio readimage decompress blockcompress mipmaps resourcepath readnode readshader share shareimage sharedobjects deletionqueue
+    cache virtualfile imageio readimage decompress blockcompress mipmaps flip resourcepath readnode readshader share shareimage sharedobjects deletionqueue
     # Temporary workarounds.
     setbin sharedview
     )

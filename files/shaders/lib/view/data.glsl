@@ -36,4 +36,6 @@ struct Scene
     float clipRadius;
     // For the textures, below 0 if the image is enlarged afterwards
     float lodBias;
+    // Where the shadows of the sun end, 0 = never
+    float shadowDistance;
 };

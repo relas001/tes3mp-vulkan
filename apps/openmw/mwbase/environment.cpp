@@ -1,6 +1,9 @@
 #include "environment.hpp"
 
+#include <algorithm>
 #include <cassert>
+
+#include <SDL_keyboard.h>
 
 #include <components/resource/resourcesystem.hpp>
 
@@ -19,7 +22,8 @@ MWBase::Environment *MWBase::Environment::sThis = nullptr;
 MWBase::Environment::Environment()
 : mWorld (nullptr), mSoundManager (nullptr), mScriptManager (nullptr), mWindowManager (nullptr),
   mMechanicsManager (nullptr),  mDialogueManager (nullptr), mJournal (nullptr), mInputManager (nullptr),
-    mStateManager (nullptr), mResourceSystem (nullptr),  mFrameDuration (0), mFrameRateLimit(0.f)
+    mStateManager (nullptr), mResourceSystem (nullptr),  mFrameDuration (0), mFrameRateLimit(0.f),
+    mBackgroundFrameRateLimit(0.f)
 {
     assert (!sThis);
     sThis = this;
@@ -86,13 +90,16 @@ void MWBase::Environment::setFrameDuration (float duration)
     mFrameDuration = duration;
 }
 
-void MWBase::Environment::setFrameRateLimit(float limit)
+void MWBase::Environment::setFrameRateLimit(float limit, float backgroundLimit)
 {
     mFrameRateLimit = limit;
+    mBackgroundFrameRateLimit = backgroundLimit;
 }
 
 float MWBase::Environment::getFrameRateLimit() const
 {
+    if (mBackgroundFrameRateLimit > 0.f && !SDL_GetKeyboardFocus())
+        return mFrameRateLimit > 0.f ? std::min(mFrameRateLimit, mBackgroundFrameRateLimit) : mBackgroundFrameRateLimit;
     return mFrameRateLimit;
 }
 
