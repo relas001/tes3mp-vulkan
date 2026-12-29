@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cassert>
 
-#include <SDL_keyboard.h>
-
 #include <components/resource/resourcesystem.hpp>
 
 #include "world.hpp"
@@ -16,6 +14,29 @@
 #include "inputmanager.hpp"
 #include "windowmanager.hpp"
 #include "statemanager.hpp"
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <SDL_keyboard.h>
+#endif
+
+namespace
+{
+    // Whether the player uses this window and not another program
+    bool isInFront()
+    {
+#ifdef _WIN32
+        // SDL doesn't always notice that a minimized window has been restored
+        const HWND window = GetForegroundWindow();
+        DWORD process = 0;
+        GetWindowThreadProcessId(window, &process);
+        return process == GetCurrentProcessId() && !IsIconic(window);
+#else
+        return SDL_GetKeyboardFocus() != nullptr;
+#endif
+    }
+}
 
 MWBase::Environment *MWBase::Environment::sThis = nullptr;
 
@@ -98,7 +119,7 @@ void MWBase::Environment::setFrameRateLimit(float limit, float backgroundLimit)
 
 float MWBase::Environment::getFrameRateLimit() const
 {
-    if (mBackgroundFrameRateLimit > 0.f && !SDL_GetKeyboardFocus())
+    if (mBackgroundFrameRateLimit > 0.f && !isInFront())
         return mFrameRateLimit > 0.f ? std::min(mFrameRateLimit, mBackgroundFrameRateLimit) : mBackgroundFrameRateLimit;
     return mFrameRateLimit;
 }
