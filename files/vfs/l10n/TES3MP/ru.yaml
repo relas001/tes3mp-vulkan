@@ -69,8 +69,6 @@ ShadowMaps: "Карты теней"
 ShadowMapsHint: "Чем больше карт, тем чётче тени вдалеке."
 ShadowResolution: "Разрешение"
 ShadowDistance: "Дальность"
-ShadowSunStep: "Шаг солнца"
-ShadowSunStepHint: "Как часто тени сдвигаются за солнцем. 0 — всё время, больше — реже, рывками."
 
 # Шейдеры
 TabShaders: "Шейдеры"

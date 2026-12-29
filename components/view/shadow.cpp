@@ -364,12 +364,15 @@ namespace View
             const vsg::dvec3 side = vsg::normalize(vsg::cross(forward, reference));
             const vsg::dvec3 up = vsg::cross(side, forward);
 
-            // Move the center in whole texels, or the edges of the shadows would shimmer whenever the camera moves
+            // Move the center in whole texels, or the edges of the shadows would shimmer whenever the camera moves. The
+            // texels are counted from the last center: the map turns with the sun, and texels far from the point it
+            // turns around would jump.
             const double texel = 2.0 * radius / resolution;
-            const double x = vsg::dot(eye, side);
-            const double y = vsg::dot(eye, up);
+            const vsg::dvec3 moved = eye - cascade.center;
+            const double x = vsg::dot(moved, side);
+            const double y = vsg::dot(moved, up);
             const vsg::dvec3 center
-                = eye + side * (std::floor(x / texel) * texel - x) + up * (std::floor(y / texel) * texel - y);
+                = eye + side * (std::round(x / texel) * texel - x) + up * (std::round(y / texel) * texel - y);
 
             *cascade.lookAt = vsg::LookAt(center - forward * depthRadius, center, up);
             *cascade.ortho = vsg::Orthographic(-radius, radius, -radius, radius, zNear, zFar);
@@ -389,6 +392,7 @@ namespace View
 
             cascade.sides = shape.sides;
             cascade.eye = eye;
+            cascade.center = center;
             cascade.radius = radius;
             cascade.valid = mActive;
             cascade.cleared = true;

@@ -31,12 +31,6 @@ namespace MWRender
         }
         setMaxDistance(Settings::shadows().mMaximumShadowMapDistance);
         mSplitRatio = std::clamp<float>(Settings::shadows().mSplitPointUniformLogarithmicRatio, 0.f, 1.f);
-        setSunStep(Settings::Manager::getFloat("sun direction step", "Shadows"));
-    }
-
-    void Shadow::setSunStep(float degrees)
-    {
-        mStepCos = degrees > 0.f ? std::cos(vsg::radians(degrees)) : 1.f;
     }
 
     std::vector<double> Shadow::mapDistances(double zNear, double zFar) const
@@ -62,18 +56,10 @@ namespace MWRender
     {
         if (!shadow)
             return;
-        // The sun moves all the time, and with a new angle in every frame the edges of the shadows would shimmer.
-        // That's why the shadows only follow it in steps of a fraction of a degree. The lighting still uses the
-        // real position.
-        // Inside, the shadows come from straight above and stay under the feet.
+        // Inside, the shadows come from straight above and stay under the feet
         const vsg::vec3 direction = interior ? vsg::vec3(0.f, 0.f, 1.f) : vsg::normalize(lightPos);
-        if (!mLightDirectionKnown || vsg::dot(direction, mLightDirection) < mStepCos)
-        {
-            mLightDirection = direction;
-            mLightDirectionKnown = true;
-        }
         const vsg::dvec2 tangents(1.0 / std::abs(data.projection[0][0]), 1.0 / std::abs(data.projection[1][1]));
-        shadow->update(camera, tangents, vsg::dvec3(mLightDirection), mapDistances(data.zNear, data.zFar));
+        shadow->update(camera, tangents, vsg::dvec3(direction), mapDistances(data.zNear, data.zFar));
         data.shadowDistance = mMaxDistance;
         // Less than the height of a storey, see shadow.glsl
         shadow->apply(vsg::inverse_4x3(camera.transform()), interior ? 240.f : 0.f, data);

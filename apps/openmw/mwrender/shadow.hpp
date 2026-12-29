@@ -20,7 +20,6 @@ namespace MWRender
             const vsg::LookAt& camera, Pipeline::Data::Scene& data, const vsg::vec3& lightPos, bool interior);
         // View mask of the cascades
         vsg::Mask casterMask() const;
-        void setSunStep(float degrees);
         // 0 = as far as the view distance
         void setMaxDistance(float distance) { mMaxDistance = distance; }
         vsg::Descriptor* shadowMap();
@@ -36,10 +35,6 @@ namespace MWRender
 
         float mMaxDistance = 0.f;
         float mSplitRatio = 0.f;
-        // See update
-        float mStepCos = 1.f;
-        vsg::vec3 mLightDirection;
-        bool mLightDirectionKnown = false;
         bool mSurfaceShadows = false;
     };
 }

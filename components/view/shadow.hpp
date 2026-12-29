@@ -41,6 +41,7 @@ namespace View
             vsg::ref_ptr<vsgUtil::CullScope> casters;
             vsg::dmat4 worldToMap;
             vsg::dvec3 eye;
+            vsg::dvec3 center;
             std::array<vsg::dvec3, 4> sides; // of the part of the world that has its shadows in the map
             double radius = 0.0;
             bool valid = false;

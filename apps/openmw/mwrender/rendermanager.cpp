@@ -2031,8 +2031,6 @@ namespace MWRender
                 sPostChainReload = true;
                 sPostChainReloadAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(350);
             }
-            else if (it->first == "Shadows" && it->second == "sun direction step")
-                mShadow->setSunStep(Settings::Manager::getFloat("sun direction step", "Shadows"));
             else if (it->first == "Shadows" && it->second == "maximum shadow map distance")
                 mShadow->setMaxDistance(Settings::Manager::getFloat("maximum shadow map distance", "Shadows"));
             else if (it->first == "Shadows"

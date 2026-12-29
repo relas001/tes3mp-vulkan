@@ -677,24 +677,6 @@
                             <UserString key="SettingLabelWidget" value="ShadowDistanceLabel"/>
                             <UserString key="SettingLabelCaption" value="#{TES3MP:ShadowDistance} (x%s)"/>
                         </Widget>
-                        <Widget type="TextBox" skin="NormalText" position="0 220 352 18" align="Left Top" name="ShadowSunStepLabel">
-                            <Property key="Caption" value="#{TES3MP:ShadowSunStep}"/>
-                            <UserString key="ToolTipType" value="Layout"/>
-                            <UserString key="ToolTipLayout" value="TextToolTip"/>
-                            <UserString key="Caption_Text" value="#{TES3MP:ShadowSunStepHint}"/>
-                        </Widget>
-                        <Widget type="ScrollBar" skin="MW_HScroll" position="0 240 352 18" align="HStretch Top">
-                            <Property key="Range" value="21"/>
-                            <Property key="Page" value="1"/>
-                            <UserString key="SettingType" value="Slider"/>
-                            <UserString key="SettingCategory" value="Shadows"/>
-                            <UserString key="SettingName" value="sun direction step"/>
-                            <UserString key="SettingValueType" value="Float"/>
-                            <UserString key="SettingMin" value="0"/>
-                            <UserString key="SettingMax" value="1"/>
-                            <UserString key="SettingLabelWidget" value="ShadowSunStepLabel"/>
-                            <UserString key="SettingLabelCaption" value="#{TES3MP:ShadowSunStep} (%s)"/>
-                        </Widget>
                     </Widget>
 
                     <!-- Effects on the left, options of the chosen one on the right. The rows are created in settingsshaders.cpp -->

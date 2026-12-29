@@ -70,8 +70,6 @@ ShadowMaps: "Shadow maps"
 ShadowMapsHint: "More maps keep distant shadows sharp."
 ShadowResolution: "Resolution"
 ShadowDistance: "Distance"
-ShadowSunStep: "Sun step"
-ShadowSunStepHint: "How often shadows follow the sun. 0 is all the time, a higher value moves them in steps."
 
 # Shaders
 TabShaders: "Shaders"
