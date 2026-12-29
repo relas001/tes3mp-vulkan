@@ -65,6 +65,7 @@
 #include <components/vsgutil/normalmap.hpp>
 #include <components/vsgutil/readimage.hpp>
 #include <components/vsgutil/shareimage.hpp>
+#include <components/vsgutil/triangleorder.hpp>
 
 #include "anim.hpp"
 #include "channel.hpp"
@@ -674,6 +675,9 @@ namespace vsgAdapters
                 if (triangles.empty())
                     return {};
                 indices = copyArray<vsg::ushortArray>(triangles);
+                // The parts of a transparent mesh are visible through each other, so they keep their order
+                if (!nodeOptions.blend && niGeometry.mSkin.empty() && !data.mVertices.empty())
+                    vsgUtil::sortTriangles(*indices, static_cast<const vsg::vec3Array&>(*dataList[0]));
             }
             else if (niGeometry.recType == NifVsg::RC_NiTriStrips && data.recType == NifVsg::RC_NiTriStripsData)
             {

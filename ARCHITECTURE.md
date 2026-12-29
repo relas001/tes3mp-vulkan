@@ -71,6 +71,7 @@ A few things keep the work of the graphics card small. Please don't undo them by
 
 * The world starts with the solid buildings. The ground and the sky come after them, because the buildings hide a lot of both. Everything that may be transparent has to come after these three, see `RenderManager::updateSceneChildren()`.
 * A shadow map leaves out the objects whose shadow can't reach the picture, see `components/view/shadow`.
+* The triangles of models and terrain are sorted, so that the graphics card can use the result of a vertex for several triangles, see `components/vsgutil/triangleorder`.
 * Distant buildings are merged into large meshes, but only their visible parts are drawn, see `components/vsgutil/mergeddraw`.
 * If no effect or option changes the finished picture, the world is drawn straight into the window, see `PostProcessor::setWindowGraph()`.
 

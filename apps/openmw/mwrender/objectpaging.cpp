@@ -267,9 +267,9 @@ namespace MWRender
             for (size_t t = 0; t < indices.size(); t += 3)
                 for (size_t k = 1; k < 3; ++k)
                 {
+                    // The lowest vertex stands for the piece, whatever the order of the triangles is
                     const unsigned int a = root(indices[t]), b = root(indices[t + k]);
-                    if (a != b)
-                        parent[b] = a;
+                    parent[std::max(a, b)] = std::min(a, b);
                 }
             std::unordered_map<unsigned int, unsigned int> pieceTriangles;
             for (size_t t = 0; t < indices.size(); t += 3)

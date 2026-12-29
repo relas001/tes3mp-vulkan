@@ -1,9 +1,13 @@
 #ifndef VSGOPENMW_TERRAIN_INDEXBUFFER_H
 #define VSGOPENMW_TERRAIN_INDEXBUFFER_H
 
+#include <algorithm>
 #include <cassert>
+#include <vector>
 
 #include <vsg/commands/BindIndexBuffer.h>
+
+#include <components/vsgutil/triangleorder.hpp>
 
 namespace TerrainVsg
 {
@@ -189,6 +193,10 @@ namespace TerrainVsg
                 }
             }
             assert(static_cast<size_t>(ptr - indices->data()) == indices->valueCount());
+
+            std::vector<uint32_t> sorted(indices->begin(), indices->end());
+            vsgUtil::sortTriangles(sorted, verts * verts);
+            std::copy(sorted.begin(), sorted.end(), indices->begin());
             return vsg::BindIndexBuffer::create(indices);
         }
     };

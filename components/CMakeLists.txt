@@ -337,7 +337,7 @@ add_component_dir (vsgutil
     # Nodes.
     setviewportstate projection viewrelative computebin nullbin distancelod mergeddraw
     # Algorithms.
-    convert bounds transform computetransform intersectnormal toggle group compilecontext compileop updatethreads arraytexture normalmap scenechange
+    convert bounds transform computetransform intersectnormal toggle group compilecontext compileop updatethreads arraytexture normalmap scenechange triangleorder
     # Visitors.
     traverse traversestate nodepath cullnode searchbyname searchbytype cameradistanceintersector arraystate
     # I/O.
