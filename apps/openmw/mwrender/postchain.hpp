@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <vsg/app/CompileTraversal.h>
+#include <vsg/commands/Command.h>
 #include <vsg/core/Array.h>
 #include <vsg/core/Value.h>
 #include <vsg/nodes/Group.h>
@@ -41,8 +42,8 @@ namespace MWRender
     // update() only switches between them: descriptor sets must not be rebuilt while a frame is being recorded.
     // Pipelines, images and buffers are shared by all variants.
     // Normals (pass_normals) are calculated from the depth.
-    // Not supported: distortion, mipmaps of render targets, compute passes, sampler_1d. Files for sampler_3d have to
-    // be uncompressed DDS. What can't be loaded is reported in the log.
+    // Not supported: distortion, compute passes, sampler_1d. Files for sampler_3d have to be uncompressed DDS. What
+    // can't be loaded is reported in the log.
     class PostChain
     {
     public:
@@ -115,7 +116,9 @@ namespace MWRender
         struct LoadedTarget
         {
             const fx::RenderTarget* target = nullptr;
-            vsg::ref_ptr<vsg::ImageView> view;
+            vsg::ref_ptr<vsg::ImageView> view; // for drawing, only the first mip level
+            vsg::ref_ptr<vsg::ImageView> sampledView; // for reading, all mip levels
+            vsg::ref_ptr<vsg::Command> generateMipmaps; // null if there is a single level
             vsg::ref_ptr<vsg::Sampler> sampler;
             VkFormat format = VK_FORMAT_UNDEFINED;
         };

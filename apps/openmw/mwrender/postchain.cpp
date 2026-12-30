@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <iterator>
 #include <sstream>
@@ -295,6 +296,70 @@ namespace MWRender
                         | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                     0, 0, nullptr, 0, nullptr, static_cast<uint32_t>(toRead.size()), toRead.data());
             }
+        };
+
+        // Fills the smaller mip levels of an image from the first one, right after a pass has drawn it. OpenMW does
+        // this before the pass, so its smaller levels show the previous frame.
+        class GenerateMipmaps : public vsg::Inherit<vsg::Command, GenerateMipmaps>
+        {
+        public:
+            GenerateMipmaps(vsg::ref_ptr<vsg::Image> image, VkFilter filter)
+                : mImage(image)
+                , mFilter(filter)
+            {
+            }
+
+            void record(vsg::CommandBuffer& commandBuffer) const override
+            {
+                constexpr VkPipelineStageFlags transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
+                constexpr VkPipelineStageFlags passes = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+                    | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+                const VkImage image = mImage->vk(commandBuffer.deviceID);
+                const uint32_t levels = mImage->mipLevels;
+
+                auto transition = [&](uint32_t level, uint32_t count, VkPipelineStageFlags before, VkAccessFlags written,
+                                      VkImageLayout from, VkPipelineStageFlags after, VkAccessFlags used, VkImageLayout to) {
+                    VkImageMemoryBarrier barrier{};
+                    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                    barrier.srcAccessMask = written;
+                    barrier.dstAccessMask = used;
+                    barrier.oldLayout = from;
+                    barrier.newLayout = to;
+                    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    barrier.image = image;
+                    barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, level, count, 0, 1 };
+                    vkCmdPipelineBarrier(commandBuffer, before, after, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+                };
+                transition(0, 1, passes, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    transfer, VK_ACCESS_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                // The old contents of the smaller levels aren't needed
+                transition(1, levels - 1, passes, 0, VK_IMAGE_LAYOUT_UNDEFINED, transfer, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+                auto width = static_cast<int32_t>(mImage->extent.width);
+                auto height = static_cast<int32_t>(mImage->extent.height);
+                for (uint32_t level = 1; level < levels; ++level)
+                {
+                    VkImageBlit blit{};
+                    blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1 };
+                    blit.srcOffsets[1] = { width, height, 1 };
+                    width = std::max(1, width / 2);
+                    height = std::max(1, height / 2);
+                    blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1 };
+                    blit.dstOffsets[1] = { width, height, 1 };
+                    vkCmdBlitImage(commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, mFilter);
+                    transition(level, 1, transfer, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        transfer, VK_ACCESS_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                }
+                transition(0, levels, transfer, 0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, passes,
+                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+
+        private:
+            vsg::ref_ptr<vsg::Image> mImage;
+            VkFilter mFilter;
         };
 
         // Average brightness of the frame for omw_EyeAdaptation. The points, formulas and constants are the same as
@@ -811,18 +876,17 @@ void main()
 
         for (const auto& target : loaded->technique.renderTargets)
         {
-            if (target.mipmaps)
-                Log(Debug::Warning) << "Post processing: " << name << ": render_target '" << target.name
-                                    << "' wants mipmaps, not supported yet -- one level";
             LoadedTarget& loadedTarget = loaded->targets[target.name];
             loadedTarget.target = &target;
             loadedTarget.format = toVkFormat(target.format);
             loadedTarget.sampler = vsg::Sampler::create();
             loadedTarget.sampler->minFilter = toFilter(target.minFilter);
             loadedTarget.sampler->magFilter = toFilter(target.magFilter);
+            loadedTarget.sampler->mipmapMode = toMipmapMode(target.minFilter);
             loadedTarget.sampler->addressModeU = toAddressMode(target.wrapS);
             loadedTarget.sampler->addressModeV = loadedTarget.sampler->addressModeW = toAddressMode(target.wrapT);
-            loadedTarget.sampler->maxLod = 0.f;
+            loadedTarget.sampler->maxLod
+                = target.mipmaps && usesMipmaps(target.minFilter) ? VK_LOD_CLAMP_NONE : 0.f;
         }
 
         // Images come from the VFS like all other textures. If one is missing, a placeholder is used.
@@ -1010,7 +1074,28 @@ void main()
                 const VkExtent2D size{ static_cast<uint32_t>(std::max(width, 1)), static_cast<uint32_t>(std::max(height, 1)) };
                 auto image = vsgUtil::createImage(target.format, size,
                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-                target.view = vsg::createImageView(*mContext, image, VK_IMAGE_ASPECT_COLOR_BIT);
+                VkFormatProperties properties{};
+                vkGetPhysicalDeviceFormatProperties(
+                    *mContext->device->getPhysicalDevice(), target.format, &properties);
+                const VkFormatFeatureFlags features = properties.optimalTilingFeatures;
+                if (target.target->mipmaps && (features & VK_FORMAT_FEATURE_BLIT_SRC_BIT)
+                    && (features & VK_FORMAT_FEATURE_BLIT_DST_BIT))
+                {
+                    image->usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+                    image->mipLevels = static_cast<uint32_t>(std::bit_width(std::max(size.width, size.height)));
+                }
+                target.sampledView = vsg::createImageView(*mContext, image, VK_IMAGE_ASPECT_COLOR_BIT);
+                target.view = target.sampledView;
+                target.generateMipmaps = {};
+                if (image->mipLevels > 1)
+                {
+                    target.view = vsg::ImageView::create(image, VK_IMAGE_ASPECT_COLOR_BIT);
+                    target.view->subresourceRange.levelCount = 1;
+                    target.view->compile(mContext->device);
+                    target.generateMipmaps = GenerateMipmaps::create(image,
+                        (features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ? VK_FILTER_LINEAR
+                                                                                       : VK_FILTER_NEAREST);
+                }
                 const auto& c = target.target->clearColor;
                 clear->images.emplace_back(image, VkClearColorValue{ { c[0], c[1], c[2], c[3] } });
             }
@@ -1267,6 +1352,9 @@ void main()
                     }
                 }
                 variant.node->addChild(buildPass(*technique, pass, techniqueInput, lastPass, output));
+                if (!pass.pass->target.empty())
+                    if (const auto& mipmaps = technique->targets.at(pass.pass->target).generateMipmaps)
+                        variant.node->addChild(mipmaps);
                 if (mTimer && timed < sMaxTimedPasses)
                 {
                     if (auto mark = mTimer->mark(mFirstMark + static_cast<uint32_t>(index) * sMaxTimedPasses + timed++,
@@ -1354,7 +1442,7 @@ void main()
                     info = mBlack;
                 else
                     info = vsg::ImageInfo::create(
-                        target->second.sampler, target->second.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        target->second.sampler, target->second.sampledView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             else if (auto sampler = technique.samplers.find(resource.name); sampler != technique.samplers.end())
                 info = sampler->second;
