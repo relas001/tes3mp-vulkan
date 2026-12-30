@@ -12,14 +12,17 @@ namespace MWAnim
     void ObjectAnimation::update(float dt)
     {
         autoPlay.update(dt);
-        mUpdate.update(animation->time());
+        if (animation->hasSources())
+            mModelControllers.update(animation->time(), dt);
+        mUpdate.update(animation->time(), dt);
     }
 
     bool ObjectAnimation::isControlled(const vsg::Object& node) const
     {
-        for (const auto& [controller, target] : mUpdate.controllers)
-            if (target == &node)
-                return true;
+        for (const auto* update : { &mModelControllers, &mUpdate })
+            for (const auto& [controller, target] : update->controllers)
+                if (target == &node)
+                    return true;
         return Object::isControlled(node);
     }
 }

@@ -21,6 +21,10 @@ namespace Anim
 
         virtual void run(vsg::Object& target, float time) const = 0;
 
+        // For a time that stands still or jumps, like the one of a weapon or a face. dt is the length of the frame.
+        // Particles always move by dt, the time only decides whether new ones are emitted.
+        virtual void runStep(vsg::Object& target, float time, float dt) const { run(target, time); }
+
         // Optionally links the controller to a specific scene graph. Unlinked controllers may be reused across scene graphs.
         virtual void link(Context&, vsg::Object&) {}
 
@@ -32,6 +36,7 @@ namespace Anim
             float duration = 0.f;
             bool autoPlay = false;
             int phaseGroup = 0; // = Group_NotRandom;
+            bool needsTime = false; // keeps the state of the model without a source for the time
         } hints;
     };
 }

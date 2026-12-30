@@ -26,6 +26,13 @@ namespace Anim
         float maxLifetime = 0.f;
         int dispatchIndex = 0;
         int drawIndex = 0;
+        void runStep(vsg::Object& target, float time, float dt) const override
+        {
+            auto& self = const_cast<CullParticles&>(*this);
+            self.mDt.step = dt;
+            run(target, time);
+            self.mDt.step.reset();
+        }
         void apply(vsg::Switch& group, float time)
         {
             float dt = mDt.get(time);

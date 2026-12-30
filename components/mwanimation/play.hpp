@@ -67,6 +67,7 @@ namespace MWAnim
         };
 
         float time() const { return *mControllerGroups[0].time; }
+        bool hasSources() const { return !mAnimSources.empty(); }
 
         bool hasAnimation(std::string_view anim) const;
 

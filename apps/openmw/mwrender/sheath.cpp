@@ -326,7 +326,7 @@ namespace MWRender
                 for (BodyFit::Item& item : part->items)
                     BodyFit::update(item, mFitTime);
             part->autoPlay.update(dt);
-            part->controllers.update(0);
+            part->controllers.update(0.f, dt);
         }
         if (fit)
             mFitTime = 0.f;

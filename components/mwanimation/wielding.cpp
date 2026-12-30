@@ -116,8 +116,8 @@ namespace MWAnim
 
     void Wielding::update(float dt)
     {
-        mWeaponControllers.update(weaponAnimationTime);
-        mStaticControllers.update(0);
+        mWeaponControllers.update(weaponAnimationTime, dt);
+        mStaticControllers.update(0.f, dt);
         Actor::update(dt);
     }
 }

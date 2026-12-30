@@ -35,6 +35,8 @@ namespace vsgAdapters
     class ParticleSystem : public Anim::MUpdateData<ParticleSystem, vsg::Value<Pipeline::Data::FrameArgs>>
     {
         Anim::DeltaTime mDt;
+        float mSteps = 0.f; // the sum of all steps, see runStep
+        int mSeed = 0; // of the random numbers
         friend class LinkParticleSystem;
         float mCarryOver{};
         using TransformPath = std::vector<const Anim::Transform*>;
@@ -80,6 +82,7 @@ namespace vsgAdapters
         static float calculateMaxLifetime(const NifVsg::NiParticleSystemController& partctrl);
 
         void apply(vsg::Value<Pipeline::Data::FrameArgs>& val, float time);
+        void runStep(vsg::Object& target, float time, float dt) const override;
         void link(Anim::Context& ctx, vsg::Object&) override;
     };
 

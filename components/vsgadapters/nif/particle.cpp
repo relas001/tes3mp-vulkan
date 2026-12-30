@@ -1,5 +1,7 @@
 #include "particle.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <iostream>
 
@@ -47,26 +49,25 @@ namespace vsgAdapters
     void handleInitialParticles(vsg::Array<Pipeline::Data::Particle>& array, const NifVsg::NiParticlesData& data,
         const NifVsg::NiParticleSystemController& partctrl)
     {
-        // The controller may have fewer particles than the data, the others are dead
-        const NifVsg::NiParticleInfo none{};
-        const int known = static_cast<int>(partctrl.mParticles.size());
+        // Only the first ones are alive. The files contain garbage behind them, and a particle with a NaN as its
+        // lifespan would never die. All others stay zero, which means dead.
+        const int alive = std::min<int>(data.mActiveCount, static_cast<int>(partctrl.mParticles.size()));
         for (int i = 0; i < data.mNumParticles; ++i)
         {
-            const auto& in = i < known ? partctrl.mParticles[i] : none;
-            float age = std::max(0.f, in.mAge);
-            if (i >= data.mActiveCount || in.mCode >= data.mVertices.size())
-                age = in.mLifespan;
             auto& out = array.at(i);
-            out.velocityAge = vsg::vec4(toVsg(in.mVelocity), age);
-            out.maxAge.x = in.mLifespan;
-            out.color = toVsg(partctrl.mInitialColor);
-            out.color.a = 1;
-            if (in.mCode < data.mVertices.size())
-                out.positionSize = vsg::vec4(toVsg(data.mVertices[in.mCode]), 1.f);
+            out = {};
+            if (i >= alive)
+                continue;
+            const auto& in = partctrl.mParticles[i];
+            if (!(in.mLifespan > 0.f) || in.mCode >= data.mVertices.size())
+                continue;
             float size = partctrl.mInitialSize;
             if (in.mCode < data.mSizes.size())
                 size *= data.mSizes[in.mCode];
-            out.positionSize.w = size;
+            out.positionSize = vsg::vec4(toVsg(data.mVertices[in.mCode]), size);
+            out.velocityAge = vsg::vec4(toVsg(in.mVelocity), std::max(0.f, in.mAge));
+            out.maxAge.x = in.mLifespan;
+            out.color = vsg::vec4(1.f, 1.f, 1.f, 1.f);
         }
     }
 
@@ -238,7 +239,8 @@ namespace vsgAdapters
         float dt = mDt.get(time);
         auto& data = val.value();
         data.time.x = dt;
-        data.time.y = time;
+        // The seed of the random numbers has to change in every frame
+        data.time.y = mDt.step ? mSteps += dt : time;
 
         const bool inBox = mBoxSize.x > 0.f;
         if (mWorldSpace || inBox)
@@ -279,14 +281,27 @@ namespace vsgAdapters
         if (active->value(time) && emitterVisible())
         {
             data.emitMatrix = calculateEmitMatrix();
-            data.emitCount = vsg::ivec4(calculateEmitCount(dt), 0, 0, 0 );
+            data.emitCount = vsg::ivec4(calculateEmitCount(dt), 0, mSeed, 0);
         }
         else
             data.emitCount = vsg::ivec4();
     }
 
+    void ParticleSystem::runStep(vsg::Object& target, float time, float dt) const
+    {
+        auto& self = const_cast<ParticleSystem&>(*this);
+        self.mDt.step = dt;
+        run(target, time);
+        self.mDt.step.reset();
+    }
+
     void ParticleSystem::link(Anim::Context& ctx, vsg::Object&)
     {
+        // All systems of a spell run at the same time. With the same random numbers their particles would fly one
+        // behind the other. The shader adds the index of the particle and needs the sum as an exact float.
+        static std::atomic<unsigned int> sCount{ 0 };
+        mSeed = static_cast<int>(sCount.fetch_add(1) % 4096 * 4096);
+
         LinkParticleSystem visitor(*this);
         // The record IDs are only unique within a model, so don't compare them with the nodes of the skeleton above
         // it

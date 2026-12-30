@@ -2,7 +2,7 @@ struct FrameArgs
 {
     mat4 worldOffset;
     mat4 emitMatrix;
-    ivec4 emitCount;
+    ivec4 emitCount; // x: new particles in this frame, y: counts the ones that are done, z: seed of the random numbers
     vec4 time;
     // Particles that leave this box on one side come back in on the other side. The size is 0 without a box.
     vec4 boxCenter;

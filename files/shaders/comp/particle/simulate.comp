@@ -56,7 +56,7 @@ void main()
             {
                 // Like osgParticle::BoxPlacer and ParticleShooter in OpenMW 0.47: starts inside of a box with half
                 // of the size to each side and flies in a cone, so first tilt it around Y and then turn it around Z
-                float rand1 = signedRandom(vec2(frameArgs.time.y, gid));
+                float rand1 = signedRandom(vec2(frameArgs.time.y, gid + uint(frameArgs.emitCount.z)));
                 float rand2 = signedRandom(rand1);
                 float rand3 = signedRandom(rand2);
                 p.positionSize.xyz = (frameArgs.emitMatrix * vec4(args.emit.offsetRandom.x * 0.5 * rand1,

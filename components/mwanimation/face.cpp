@@ -39,7 +39,7 @@ namespace MWAnim
                     + (mTalkStop - mTalkStart)
                         * std::min(1.f, loudness * 2); // Rescale a bit (most voices are not very loud)
         }
-        Anim::Update::update(mValue);
+        Anim::Update::update(mValue, dt);
     }
 
     void Face::loadTags(vsg::Object& node)

@@ -1475,6 +1475,7 @@ namespace vsgAdapters
             auto& nodeOptions = getNodeOptions();
             hints.autoPlay = nodeOptions.animFlags & NifVsg::NiNode::AnimFlag_AutoPlay;
             hints.phaseGroup = nodeOptions.phaseGroup;
+            hints.needsTime = true;
         }
 
         void addAnimContents(int c = Anim::Contents::Controllers) { mContents.add(c); }

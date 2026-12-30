@@ -574,7 +574,8 @@ namespace MWRender
         mPartControllers[type].clear();
         ++mPartGeneration[type];
         result.link(ctx, [this, dst, type, offset](const Anim::Controller* ctrl, vsg::Object* o) {
-            if (ctrl->hints.autoPlay && type != ESM::PRT_Head)
+            // Also on a head, or the smoke of a mask would only move while the face does
+            if (ctrl->hints.autoPlay)
             {
                 autoPlay.add(ctrl, o, offset);
                 mPartControllers[type].push_back({ nullptr, ctrl, o, offset });

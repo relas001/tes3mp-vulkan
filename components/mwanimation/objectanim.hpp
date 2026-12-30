@@ -19,11 +19,14 @@ namespace MWAnim
         {
             if (ctrl->hints.autoPlay)
                 autoPlay.add(ctrl, target);
+            else if (ctrl->hints.needsTime)
+                mModelControllers.add(ctrl, target);
             else
                 mUpdate.add(ctrl, target);
         }
 
     protected:
+        Anim::Update mModelControllers; // only used if there is an animation file
         Anim::Update mUpdate;
     };
 }

@@ -27,6 +27,12 @@ namespace Anim
             for (auto& [ctrl, target] : controllers)
                 ctrl->run(*target, time);
         }
+        // See Controller::runStep
+        inline void update(float time, float dt)
+        {
+            for (auto& [ctrl, target] : controllers)
+                ctrl->runStep(*target, time, dt);
+        }
     };
 
     /*
