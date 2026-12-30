@@ -430,6 +430,8 @@ namespace MWRender
         if (mMode == Mode::FirstPerson)
         {
             mAnimation->setViewMode(Npc::ViewMode::FirstPerson);
+            // A new mode also changes the size of the player, which calls this function for the old skeleton
+            mTrackingPath = {};
             auto path = mAnimation->worldTransform("Camera");
             if (path.empty())
                 path = mAnimation->worldTransform("Head");

@@ -2862,7 +2862,8 @@ namespace MWWorld
         player.getClass().getInventoryStore(player).setInvListener(anim, player);
         MWRender::addItemLightsAndListener(*anim, player.getClass().getContainerStore(player));
 
-        scaleObject(player, player.getCellRef().getScale()); // apply race height
+        // Not with scaleObject(), which skips the player here because it isn't in the scene yet
+        mWorldScene->updateObjectScale(player); // apply race height
         rotateObject(player, 0.f, 0.f, 0.f, MWBase::RotationFlag_inverseOrder | MWBase::RotationFlag_adjust);
 
         MWBase::Environment::get().getMechanicsManager()->add(getPlayerPtr());

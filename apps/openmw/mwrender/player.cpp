@@ -10,6 +10,9 @@
 #include <components/vsgutil/compilecontext.hpp>
 #include <components/vsgutil/projection.hpp>
 
+#include "../mwbase/environment.hpp"
+#include "../mwbase/world.hpp"
+
 #include "env.hpp"
 
 namespace MWRender
@@ -61,6 +64,8 @@ namespace MWRender
             mPartContext = &mFirstPersonContext;
         else
             mPartContext = &mContext;
+        // The weight of the race only counts in third person, see Npc::adjustScale
+        MWBase::Environment::get().getWorld()->scaleObject(getPtr(), getPtr().getCellRef().getScale());
         rebuild();
         assignBones();
         // The view is switched after the animations of this frame were updated, so the new skeleton would be shown
