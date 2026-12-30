@@ -25,6 +25,7 @@ namespace Pipeline
         constexpr uint32_t sCoverageSamplesConstant = 20;
         constexpr uint32_t sAdjustCoverageConstant = 21;
         constexpr uint32_t sOpaqueAlphaConstant = 23;
+        constexpr uint32_t sBlendedDepthConstant = 24;
 
         bool defaultShader(const Options& key)
         {
@@ -225,6 +226,8 @@ namespace Pipeline
             fragmentSpecConstants.emplace(sAdjustCoverageConstant, vsg::Value<VkBool32>::create(VK_TRUE));
         if (key.opaqueAlpha && !key.blend)
             fragmentSpecConstants.emplace(sOpaqueAlphaConstant, vsg::Value<VkBool32>::create(VK_TRUE));
+        if (key.blend && key.depthWrite && key.srcBlendFactor == VK_BLEND_FACTOR_SRC_ALPHA && defaultShader(key))
+            fragmentSpecConstants.emplace(sBlendedDepthConstant, vsg::Value<VkBool32>::create(VK_TRUE));
         for (auto [binding, uvSet] : key.nonStandardUvSets)
             if (binding != Descriptors::TEXMAT_BINDING && binding != Descriptors::ENV_UNIT)
                 fragmentSpecConstants.emplace(

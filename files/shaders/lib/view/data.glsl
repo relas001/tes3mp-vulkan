@@ -38,4 +38,6 @@ struct Scene
     float lodBias;
     // Where the shadows of the sun end, 0 = never
     float shadowDistance;
+    // Only with post processing effects, 0 = off. See the end of default/main.frag.
+    float minAlpha;
 };

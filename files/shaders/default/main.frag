@@ -15,6 +15,8 @@ layout(constant_id=21) const bool adjustCoverage=false;
 layout(constant_id=22) const int depthPass=0;
 // see Pipeline::Options
 layout(constant_id=23) const bool opaqueAlpha=false;
+// blended and writes depth
+layout(constant_id=24) const bool blendedDepth=false;
 layout(constant_id=START_UVSET_CONSTANTS+DIFFUSE_UNIT) const int diffuseUV=0;
 layout(constant_id=START_UVSET_CONSTANTS+DARK_UNIT) const int darkUV=0;
 layout(constant_id=START_UVSET_CONSTANTS+DETAIL_UNIT) const int detailUV=0;
@@ -293,6 +295,11 @@ void main()
     outColor.xyz = applyFog(outColor.xyz, fogDepth(frag_in.viewPos));
     if (opaqueAlpha)
         outColor.a = 1.0;
+
+    // Many leaves are blended without an alpha test, so their empty corners have a depth too. The effects would leave
+    // them out when they draw clouds or fog behind the tree.
+    if (blendedDepth && outColor.a < scene.minAlpha * (transparentObject ? object.alpha : 1.0))
+        discard;
 
 #ifdef DEBUG_SHADOW
     outColor = debugShadow(outColor);

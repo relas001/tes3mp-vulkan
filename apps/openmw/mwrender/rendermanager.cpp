@@ -1232,6 +1232,7 @@ namespace MWRender
         sceneData.resolution = { vp.width, vp.height };
         // The textures keep the detail for the size of the window
         sceneData.lodBias = sPostProcessor ? std::log2(sPostProcessor->renderScale()) : 0.f;
+        sceneData.minAlpha = sPostProcessor && sPostProcessor->effectsActive() ? 0.1f : 0.f;
         mShadow->update(*mRecordViewMatrix, sceneData, mLightPosition, !sShadowExterior);
 
         if (mWaterPasses[0]->children[0].mask != vsg::MASK_OFF)

@@ -74,6 +74,9 @@ namespace MWRender
         // The images of all variants that can be shown
         std::vector<vsg::ref_ptr<vsg::ImageView>> outputs() const;
 
+        // False if all effects are disabled at the moment, for example under water
+        bool active() const { return mVariant >= 0 && mVariants[static_cast<size_t>(mVariant)].output != mColor; }
+
         // An effect draws its own sun (disable_sunglare)
         bool sunglareDisabled() const { return mVariant >= 0 && mVariants[static_cast<size_t>(mVariant)].disablesSunglare; }
 

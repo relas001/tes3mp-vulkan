@@ -1230,6 +1230,11 @@ void main()
         return vsg::Group::create();
     }
 
+    bool PostProcessor::effectsActive() const
+    {
+        return mChain && mChain->active();
+    }
+
     bool PostProcessor::sunglareDisabled() const
     {
         return mChain && mChain->sunglareDisabled();
