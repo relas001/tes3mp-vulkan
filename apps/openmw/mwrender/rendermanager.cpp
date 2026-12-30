@@ -1275,6 +1275,7 @@ namespace MWRender
 
     void RenderManager::onFrame(float dt)
     {
+        mUpdated = false;
         trackQueueDepth(mEngine.frameTimes().queueDepth);
         // The previous frame has been recorded by now, so its data may be changed
         if (sRenderScaleChanged && std::chrono::steady_clock::now() >= sRenderScaleChangedAt)
@@ -1609,8 +1610,17 @@ namespace MWRender
         mScene->startUpdate(paused ? 0.f : dt);
     }
 
+    void RenderManager::updateAfterError(float dt)
+    {
+        if (mUpdated)
+            return;
+        waitForRecording();
+        update(dt, false);
+    }
+
     void RenderManager::update(float dt, bool paused)
     {
+        mUpdated = true;
         if (paused)
             dt = 0;
         else

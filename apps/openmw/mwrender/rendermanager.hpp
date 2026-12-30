@@ -239,6 +239,8 @@ namespace MWRender
         // that don't touch the objects may happen.
         void startUpdate(float dt, bool paused);
         void update(float dt, bool paused);
+        /// An error has ended the frame early. Does what update() does, if it wasn't called in this frame yet.
+        void updateAfterError(float dt);
         /// Prepare all new objects at once after a teleport or a load
         void compileAllPending();
 
@@ -436,6 +438,7 @@ namespace MWRender
         std::optional<float> mFieldOfViewOverride;
         float mFieldOfView;
         bool mWireframe = false;
+        bool mUpdated = false; // update() was called in this frame
 
         void operator=(const RenderManager&);
         RenderManager(const RenderManager&);

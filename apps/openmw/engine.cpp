@@ -518,6 +518,16 @@ bool OMW::Engine::frame(float frametime)
     catch (const std::exception& e)
     {
         Log(Debug::Error) << "Error in frame: " << e.what();
+        try
+        {
+            // The world goes on moving on the screen, an error in every frame must not freeze the picture
+            if (mEnvironment.getStateManager()->getState() != MWBase::StateManager::State_NoGame)
+                mEnvironment.getWorld()->getRenderManager().updateAfterError(frametime);
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Error) << "Error in frame: " << e.what();
+        }
     }
     return true;
 }
