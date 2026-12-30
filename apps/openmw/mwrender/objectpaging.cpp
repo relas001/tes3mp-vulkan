@@ -1875,6 +1875,7 @@ namespace MWRender
                 continue;
             }
             chunk.built = true;
+            detach(chunk.node);
             chunk.node = std::move(result.node);
             chunk.mergedData = std::move(result.mergedData);
             chunk.mergedVertices = result.mergedVertices;
@@ -1917,6 +1918,13 @@ namespace MWRender
         }
     }
 
+    // The graphics card may still be drawing what was visible a moment ago
+    void ObjectPaging::detach(vsg::ref_ptr<vsg::Node> node) const
+    {
+        if (node && mContext.compileContext)
+            mContext.compileContext->detach(node);
+    }
+
     // Removes the chunks that haven't been used for the longest time
     void ObjectPaging::trimCache()
     {
@@ -1941,6 +1949,7 @@ namespace MWRender
             auto found = mChunks.find(key);
             --count;
             vertices -= found->second.mergedVertices;
+            detach(found->second.node);
             mChunks.erase(found);
         }
     }

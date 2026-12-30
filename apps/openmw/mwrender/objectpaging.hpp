@@ -130,6 +130,7 @@ namespace MWRender
         bool waitsForStale(const Key& key) const; // an old chunk is still shown there
         void showReplacements(const Key& key);
         void dropStale(const vsg::dvec3& eye, float viewDistance, bool cellsReady);
+        void detach(vsg::ref_ptr<vsg::Node> node) const;
         void trimCache();
         void releaseMergedData();
         void rebuildChildren();
