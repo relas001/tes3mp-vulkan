@@ -158,12 +158,6 @@ float omw_GetPointLightRadius(int index)
     return omw_PointLightData[index].colorRadius.w;
 }
 
-// False for lights without a visible lamp or flame
-bool omw_GetPointLightHasSource(int index)
-{
-    return fract(omw_PointLightData[index].position.w) < 0.25;
-}
-
 vec3 omw_GetPointLightAttenuation(int index)
 {
     float radius = max(omw_GetPointLightRadius(index), 1e-4);

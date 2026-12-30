@@ -42,7 +42,7 @@ namespace View
         // lamp model, for example at the hook of a street light. A glow has to be drawn around the lamp itself.
         // From the position of the light to the center of the model
         vsg::dvec3 effectOffset;
-        // False for lights without a model, which would get a glow in mid air
+        // False for lights without a model, the shaders don't get these
         bool visibleSource = false;
         // One offset per flame for chandeliers and candlesticks
         std::vector<vsg::dvec3> effectOffsets;

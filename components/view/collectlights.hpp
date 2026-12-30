@@ -17,7 +17,6 @@ namespace View
         {
             vsg::vec3 position;
             vsg::vec4 color;
-            bool visibleSource;
         };
 
         const size_t mMaxLights;

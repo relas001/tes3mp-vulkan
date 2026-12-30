@@ -97,9 +97,9 @@ namespace View
     void CollectLights::addEffectEntries(
         const vsg::dmat4& modelview, const PointLight& light, const vsg::vec4& color)
     {
-        auto add = [&](const vsg::vec3& position, const vsg::vec4& c, bool visibleSource) {
+        auto add = [&](const vsg::vec3& position, const vsg::vec4& c) {
             mEffectOrder.emplace_back(vsg::length2(position), static_cast<uint32_t>(mEffectEntries.size()));
-            mEffectEntries.push_back({ position, c, visibleSource });
+            mEffectEntries.push_back({ position, c });
         };
 
         if (light.effectOffsets.size() > 1)
@@ -108,10 +108,10 @@ namespace View
             const float share = 1.f / static_cast<float>(light.effectOffsets.size());
             const vsg::vec4 part(color.r * share, color.g * share, color.b * share, color.a);
             for (const auto& offset : light.effectOffsets)
-                add(vsg::vec3(modelview * (light.position + offset)), part, light.visibleSource);
+                add(vsg::vec3(modelview * (light.position + offset)), part);
         }
         else
-            add(vsg::vec3(modelview * (light.position + light.effectOffset)), color, light.visibleSource);
+            add(vsg::vec3(modelview * (light.position + light.effectOffset)), color);
     }
 
     void CollectLights::pack(const vsg::dmat4* projection)
@@ -161,7 +161,9 @@ namespace View
             *light_itr++ = vsg::vec4(color, light.ambient * fade);
             *light_itr++ = vsg::vec4(candidate.position, radius);
             *light_itr++ = vsg::vec4(attenuationRadius, 0.f, 0.f, 0.f);
-            if (mEffectData && candidate.visible)
+            // The effects draw a glow around every lamp. As in OpenMW, they don't get lights without a model and
+            // negative ones.
+            if (mEffectData && candidate.visible && light.visibleSource && color.r >= 0.f)
                 addEffectEntries(modelview, light, vsg::vec4(color, attenuationRadius));
         }
         mData->at(0).x = static_cast<float>(mCandidates.size());
@@ -180,11 +182,10 @@ namespace View
             {
                 const auto& entry = mEffectEntries[index];
                 *effect_itr++ = entry.color;
-                *effect_itr++ = vsg::vec4(entry.position, entry.visibleSource ? 0.f : 0.5f);
+                *effect_itr++ = vsg::vec4(entry.position, 0.f);
             }
-            // The first light also carries the number of lights: that's the integer part, the rest is its own flag
-            const float ownFlag = mEffectOrder.empty() ? 0.f : mEffectData->at(1).w;
-            mEffectData->at(1).w = static_cast<float>(mEffectOrder.size()) + ownFlag;
+            // The first light also carries the number of lights
+            mEffectData->at(1).w = static_cast<float>(mEffectOrder.size());
             mEffectData->dirty();
         }
     }
