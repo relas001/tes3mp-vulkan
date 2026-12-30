@@ -1144,8 +1144,10 @@ void CharacterController::setHeadYawRadians(float value)
 
 void CharacterController::setAlpha(float alpha)
 {
-    if (mObject)
-        MWRender::setTransparency(*mObject, alpha);
+    if (!mObject)
+        return;
+    const float middle = alpha < 1.f ? MWBase::Environment::get().getWorld()->getHalfExtents(mPtr, true).z() : 0.f;
+    MWRender::setTransparency(*mObject, alpha, middle);
 }
 
 void CharacterController::setVampire(bool vampire)

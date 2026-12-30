@@ -335,7 +335,7 @@ add_component_dir (vsgutil
     # Object extensions.
     attachable name id operation image debugmessenger
     # Nodes.
-    setviewportstate projection viewrelative computebin nullbin distancelod mergeddraw
+    setviewportstate projection viewrelative computebin nullbin nestedbin distancelod mergeddraw
     # Algorithms.
     convert bounds transform computetransform intersectnormal toggle group compilecontext compileop updatethreads arraytexture normalmap scenechange triangleorder
     # Visitors.

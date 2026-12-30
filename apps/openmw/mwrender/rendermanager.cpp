@@ -580,8 +580,6 @@ namespace MWRender
         mView = vsgUtil::createSharedView(mSceneCamera, viewRoot);
         mView->viewDependentState = collectLights;
         mView->mask = ~Mask_GUI;
-        // Transparent actors go after the opaque world, but before everything else that is transparent
-        mView->bins.push_back(vsg::Bin::create(Bin_TransparentActor, vsg::Bin::DESCENDING));
         mView->bins.push_back(vsg::Bin::create(Bin_DepthSorted, vsg::Bin::DESCENDING));
 
         mScreenshotSwitch = vsgUtil::PublishedSwitch::create();

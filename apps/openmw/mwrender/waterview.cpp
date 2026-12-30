@@ -140,8 +140,7 @@ namespace MWRender
         mView->mask = vsg::MASK_OFF;
         // RecordTraversal::addToBin doesn't check the index, so every bin used by the scene must exist here. The
         // contents of the null bins are only drawn by the main view.
-        mView->bins = { vsg::Bin::create(Bin_TransparentActor, vsg::Bin::DESCENDING),
-            vsg::Bin::create(Bin_DepthSorted, vsg::Bin::DESCENDING), vsgUtil::NullBin::create(Bin_Compute),
+        mView->bins = { vsg::Bin::create(Bin_DepthSorted, vsg::Bin::DESCENDING), vsgUtil::NullBin::create(Bin_Compute),
             vsgUtil::NullBin::create(Bin_FirstPerson), vsgUtil::NullBin::create(Bin_SunGlare),
             vsgUtil::NullBin::create(Bin_SunQuery) };
 

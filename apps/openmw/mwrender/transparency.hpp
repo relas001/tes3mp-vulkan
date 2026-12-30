@@ -98,7 +98,7 @@ namespace MWRender
     }
 
     // Transparency works as in 0.47. Every opaque pipeline of the object gets a second one with blending, and the
-    // object is drawn in Bin_TransparentActor, see MWAnim::TransparentStateGroup.
+    // object is drawn in Bin_DepthSorted, see MWAnim::TransparentStateGroup.
     // The second pipeline has to be compiled before it is set, because the next frame uses it at once.
     // Call this again when a transparent object gets new parts.
     class CollectOpaquePipelines : public vsg::Visitor
@@ -136,7 +136,8 @@ namespace MWRender
             pipelines[i]->transparentVariant = compile->stateCommands[i].cast<vsg::BindGraphicsPipeline>();
     }
 
-    inline void setTransparency(MWAnim::Object& obj, float alpha)
+    // middle: height of the middle of the object above the ground
+    inline void setTransparency(MWAnim::Object& obj, float alpha, float middle)
     {
         if (alpha == 1 && !obj.getStateGroup())
             return;
@@ -181,7 +182,8 @@ namespace MWRender
             {
                 ensureTransparentPipelines(obj);
                 vsgUtil::beforeSceneChange("transparent");
-                transparentGroup->bin = Bin_TransparentActor;
+                transparentGroup->bin = Bin_DepthSorted;
+                transparentGroup->middle = middle / std::max(obj.transform()->scale.z, 0.01f);
             }
         }
     }
