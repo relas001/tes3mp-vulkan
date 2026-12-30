@@ -16,24 +16,22 @@
 
 namespace Render
 {
+    VkMemoryPropertyFlags readbackMemoryProperties(vsg::Device* device, uint32_t memoryTypeBits)
+    {
+        const VkMemoryPropertyFlags coherent = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        const VkMemoryPropertyFlags cached = coherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        VkPhysicalDeviceMemoryProperties memoryProperties;
+        vkGetPhysicalDeviceMemoryProperties(*device->getPhysicalDevice(), &memoryProperties);
+        for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; ++i)
+        {
+            if ((memoryTypeBits & (1u << i)) && (memoryProperties.memoryTypes[i].propertyFlags & cached) == cached)
+                return cached;
+        }
+        return coherent;
+    }
+
     namespace
     {
-        // The CPU reads cached memory many times faster than the first host visible type
-        VkMemoryPropertyFlags readbackMemoryProperties(vsg::Device* device, uint32_t memoryTypeBits)
-        {
-            const VkMemoryPropertyFlags coherent
-                = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-            const VkMemoryPropertyFlags cached = coherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-            VkPhysicalDeviceMemoryProperties memoryProperties;
-            vkGetPhysicalDeviceMemoryProperties(*device->getPhysicalDevice(), &memoryProperties);
-            for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; ++i)
-            {
-                if ((memoryTypeBits & (1u << i)) && (memoryProperties.memoryTypes[i].propertyFlags & cached) == cached)
-                    return cached;
-            }
-            return coherent;
-        }
-
         bool submit(vsg::Device* device, const vsg::Commands& commands, const vsg::Semaphore* available)
         {
             const int queueFamily = device->getPhysicalDevice()->getQueueFamily(VK_QUEUE_GRAPHICS_BIT);

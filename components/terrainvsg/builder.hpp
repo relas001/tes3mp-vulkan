@@ -1,6 +1,9 @@
 #ifndef VSGOPENMW_TERRAIN_BUILDER_H
 #define VSGOPENMW_TERRAIN_BUILDER_H
 
+#include <vector>
+
+#include <vsg/maths/box.h>
 #include <vsg/nodes/StateGroup.h>
 #include <vsg/core/Array2D.h>
 #include <vsg/state/Descriptor.h>
@@ -60,7 +63,9 @@ namespace TerrainVsg
         vsg::ref_ptr<vsg::Node> createDraw(const Batch& batch, const Bounds& bounds, uint8_t lod = 0, uint32_t lodFlags = 0) const;
     private:
         static vsg::vec2 heightRange(const Bounds& batchBounds, const BatchData& data, const Bounds& bounds);
-        vsg::ref_ptr<vsg::Node> createCullNode(vsg::ref_ptr<vsg::Node> child, const Bounds& batchBounds, const BatchData& data, const Bounds& bounds) const;
+        vsg::dbox worldBox(const Bounds& bounds, const vsg::vec2& heights) const;
+        // Small boxes around a part of the batch, for the occlusion test. lodFlags: see createDraw
+        std::vector<vsg::dbox> worldBoxes(const Batch& batch, const Bounds& bounds, uint32_t quads, uint32_t lodFlags) const;
 
         vsg::ref_ptr<vsg::BindGraphicsPipeline> mPipeline;
         Storage* mStorage = nullptr;

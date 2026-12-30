@@ -41,6 +41,21 @@ which will have no effect if 'small feature culling' is disabled.
 
 This setting can only be configured by editing the settings configuration file.
 
+occlusion culling
+-----------------
+
+:Type:		boolean
+:Range:		True/False
+:Default:	True
+
+This setting determines whether ground and distant objects are left out while other objects hide them completely.
+The graphics card tests it in every frame, so the picture is the same with and without it.
+It needs the Vulkan extension VK_EXT_conditional_rendering and the features depthClamp and fragmentStoresAndAtomics.
+Without them, it has no effect.
+
+This setting can be changed in game with the 'Occlusion culling' button in the Detail tab of the Video panel
+of the Options menu.
+
 viewing distance
 ----------------
 

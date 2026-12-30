@@ -9,11 +9,20 @@
 #include <vsg/vk/CommandPool.h>
 #include <vsg/vk/State.h>
 
+#include "occlusion.hpp"
+
 namespace Render
 {
     namespace
     {
-        thread_local const SplitRenderGraph* sFirstPart = nullptr;
+        // What the thread is recording
+        struct Recording
+        {
+            const SplitRenderGraph* graph = nullptr;
+            bool cut = false; // the second part is still missing
+            bool interrupted = false; // interrupt() wasn't called yet
+        };
+        thread_local Recording sRecording;
 
         std::vector<vsg::AttachmentReference> resolvedAttachments(const vsg::SubpassDescription& subpass)
         {
@@ -23,8 +32,8 @@ namespace Render
             return result;
         }
 
-        // The first part keeps the images, the second one goes on with them. Only the second one resolves the samples.
-        vsg::ref_ptr<vsg::RenderPass> createPart(const vsg::RenderPass& whole, bool first)
+        // Each part keeps the images, and the next one goes on with them. Only the last one resolves the samples.
+        vsg::ref_ptr<vsg::RenderPass> createPart(const vsg::RenderPass& whole, bool first, bool last)
         {
             vsg::RenderPass::Attachments attachments = whole.attachments;
             vsg::RenderPass::Subpasses subpasses = whole.subpasses;
@@ -35,12 +44,12 @@ namespace Render
             for (const auto& reference : drawn)
             {
                 vsg::AttachmentDescription& attachment = attachments[reference.attachment];
-                if (first)
+                if (!last)
                 {
                     attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
                     attachment.finalLayout = reference.layout;
                 }
-                else
+                if (!first)
                 {
                     attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
                     attachment.initialLayout = reference.layout;
@@ -51,13 +60,13 @@ namespace Render
                 // See prepareResolvedImages
                 vsg::AttachmentDescription& attachment = attachments[reference.attachment];
                 attachment.initialLayout = reference.layout;
-                if (first)
+                if (!last)
                 {
                     attachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
                     attachment.finalLayout = reference.layout;
                 }
             }
-            if (first)
+            if (!last)
             {
                 subpass.resolveAttachments.clear();
                 subpass.depthStencilResolveAttachments.clear();
@@ -91,21 +100,53 @@ namespace Render
 
     bool SplitRenderGraph::inFirstPart()
     {
-        return sFirstPart != nullptr;
+        return sRecording.cut;
     }
 
     void SplitRenderGraph::startSecondPart(vsg::RecordTraversal& visitor)
     {
-        sFirstPart->cut(visitor);
+        sRecording.graph->cut(visitor);
     }
 
-    // The same as the original, except for the two parts
+    OcclusionTest* SplitRenderGraph::occlusionTest()
+    {
+        return sRecording.graph ? sRecording.graph->occlusion.get() : nullptr;
+    }
+
+    void SplitRenderGraph::interrupt(vsg::RecordTraversal& visitor, const std::function<void()>& commands)
+    {
+        const Parts& parts = sRecording.graph->mParts;
+        vsg::CommandBuffer& commandBuffer = *visitor.getCommandBuffer();
+        vkCmdEndRenderPass(commandBuffer);
+        if (commands)
+            commands();
+        // The state of the command buffer stays the same, including the viewport
+        sRecording.graph->beginPart(commandBuffer, sRecording.cut ? *parts.middle : *parts.last);
+        sRecording.interrupted = false;
+    }
+
+    // The same as the original, except for the parts
     void SplitRenderGraph::accept(vsg::RecordTraversal& visitor) const
     {
         const size_t image = framebuffer ? 0 : window->imageIndex();
-        if (!split || !split->enabled || (!framebuffer && image >= window->numFrames()))
+        if (!framebuffer && image >= window->numFrames())
+            return;
+
+        vsg::State& state = *visitor.getState();
+        sRecording = { this, split && split->enabled, false };
+        if (sRecording.cut)
+        {
+            mSecondCommands = state._commandBuffer;
+            switchCommands(state, beginFirstCommands());
+            if (split->before)
+                split->before->accept(visitor);
+        }
+        if (occlusion)
+            sRecording.interrupted = occlusion->prepare(*state._commandBuffer);
+        if (!sRecording.cut && !sRecording.interrupted)
         {
             vsg::RenderGraph::accept(visitor);
+            sRecording = {};
             return;
         }
 
@@ -113,38 +154,36 @@ namespace Render
         if (!whole)
             whole = framebuffer ? framebuffer->getRenderPass() : window->getRenderPass().get();
         if (mParts.whole != whole)
-            mParts = { whole, createPart(*whole, true), createPart(*whole, false) };
+            mParts = { whole, createPart(*whole, true, false), createPart(*whole, false, false),
+                createPart(*whole, false, true) };
         mFramebuffer = framebuffer ? framebuffer : window->framebuffer(image);
-
-        vsg::State& state = *visitor.getState();
-        mSecondCommands = state._commandBuffer;
-        const auto firstCommands = beginFirstCommands();
-        switchCommands(state, firstCommands);
-        if (split->before)
-            split->before->accept(visitor);
-        prepareResolvedImages(*firstCommands);
-        beginPart(*firstCommands, *mParts.first);
+        prepareResolvedImages(*state._commandBuffer);
+        beginPart(*state._commandBuffer, *mParts.first);
 
         state.viewportStateHint = viewportStateHint;
         viewportState->set(renderArea.offset.x, renderArea.offset.y, renderArea.extent.width, renderArea.extent.height);
         const bool dynamic = (viewportStateHint & vsg::DYNAMIC_VIEWPORTSTATE) != 0;
         if (dynamic)
             state.pushView(viewportState);
-        sFirstPart = this;
         traverse(visitor);
-        if (sFirstPart) // that node wasn't recorded
+        // The nodes that do this may be missing in the scene, but the last part has to be there
+        if (sRecording.cut)
             cut(visitor);
+        else if (sRecording.interrupted)
+            interrupt(visitor, {});
         if (dynamic)
             state.popView(viewportState);
 
-        vkCmdEndRenderPass(*mSecondCommands);
+        vkCmdEndRenderPass(*state._commandBuffer);
+        sRecording = {};
         mSecondCommands = {};
         mFramebuffer = {};
     }
 
     void SplitRenderGraph::cut(vsg::RecordTraversal& visitor) const
     {
-        sFirstPart = nullptr;
+        sRecording.cut = false;
+        sRecording.interrupted = false;
         vsg::State& state = *visitor.getState();
         const vsg::ref_ptr<vsg::CommandBuffer> firstCommands = state._commandBuffer;
         vkCmdEndRenderPass(*firstCommands);
@@ -154,7 +193,7 @@ namespace Render
         visitor.recordedCommandBuffers->add(split->firstOrder, firstCommands);
 
         switchCommands(state, mSecondCommands);
-        beginPart(*mSecondCommands, *mParts.second);
+        beginPart(*mSecondCommands, *mParts.last);
         if (const auto& viewport = split->viewport)
         {
             vkCmdSetViewport(*mSecondCommands, 0, static_cast<uint32_t>(viewport->viewports.size()),

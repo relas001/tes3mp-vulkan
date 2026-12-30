@@ -27,8 +27,10 @@
 #include <components/sdlutil/imagetosurface.hpp>
 
 #include <components/render/attachmentformat.hpp>
+#include <components/render/condition.hpp>
 #include <components/render/engine.hpp>
 #include <components/render/lowlatency.hpp>
+#include <components/render/occlusion.hpp>
 
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
@@ -806,14 +808,15 @@ void OMW::Engine::createWindow(Settings::Manager& settings)
     {
         const VkPhysicalDeviceFeatures& supported = physicalDevice->getFeatures();
         VkPhysicalDeviceFeatures& requested = traits->deviceFeatures->get();
-        requested.depthClamp = supported.depthClamp; // shadows
+        requested.depthClamp = supported.depthClamp; // shadows and occlusion culling
         requested.fillModeNonSolid = supported.fillModeNonSolid; // NiWireframeProperty
         requested.shaderClipDistance = supported.shaderClipDistance; // round view distance
         // The glare of the sun. Without it AMD cards only return a rough number of visible pixels.
         requested.occlusionQueryPrecise = supported.occlusionQueryPrecise;
         requested.textureCompressionBC = supported.textureCompressionBC;
         requested.shaderStorageImageExtendedFormats = supported.shaderStorageImageExtendedFormats; // map fog
-        requested.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics; // visible parts of the water
+        // Occlusion culling and the visible parts of the water
+        requested.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
         Resource::ShaderSettings::sClipDistance = supported.shaderClipDistance;
 
         // Lets several threads record the objects, see MWRender::StaticBatches
@@ -848,7 +851,10 @@ void OMW::Engine::createWindow(Settings::Manager& settings)
                 .conditionalRendering
                 = VK_TRUE;
         }
-        MWRender::WaterVisibility::sSupport = { supported.fragmentStoresAndAtomics == VK_TRUE, conditional };
+        Render::Condition::sSupported = conditional;
+        MWRender::WaterVisibility::sSupported = supported.fragmentStoresAndAtomics == VK_TRUE;
+        Render::OcclusionTest::sSupported
+            = conditional && supported.fragmentStoresAndAtomics == VK_TRUE && supported.depthClamp == VK_TRUE;
 
         // NVIDIA Reflex and latency measuring, see components/render/lowlatency.hpp
         {

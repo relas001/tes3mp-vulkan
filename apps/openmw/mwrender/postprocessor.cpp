@@ -1036,6 +1036,13 @@ void main()
             mSceneTarget->windowGraph->split = split;
     }
 
+    void PostProcessor::setOcclusionTest(std::shared_ptr<Render::OcclusionTest> test)
+    {
+        mSceneGraph->occlusion = test;
+        if (mSceneTarget->windowGraph)
+            mSceneTarget->windowGraph->occlusion = test;
+    }
+
     vsg::ref_ptr<vsg::Node> PostProcessor::scenePass() const
     {
         return mSceneTarget;

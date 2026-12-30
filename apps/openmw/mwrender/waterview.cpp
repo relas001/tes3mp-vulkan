@@ -5,7 +5,6 @@
 #include <cmath>
 
 #include <vsg/app/Camera.h>
-#include <vsg/app/RenderGraph.h>
 #include <vsg/app/View.h>
 #include <vsg/commands/PipelineBarrier.h>
 #include <vsg/maths/transform.h>
@@ -19,6 +18,7 @@
 #include <components/render/attachmentformat.hpp>
 #include <components/render/depth.hpp>
 #include <components/render/renderpass.hpp>
+#include <components/render/splitgraph.hpp>
 #include <components/view/barriers.hpp>
 #include <components/view/collectlights.hpp>
 #include <components/view/defaultstate.hpp>
@@ -109,7 +109,8 @@ namespace MWRender
 
     WaterView::WaterView(Kind kind, vsg::Context& context, VkSampleCountFlagBits samples, uint32_t size,
         vsg::ref_ptr<vsg::ProjectionMatrix> projection, const vsg::Options& shaderOptions,
-        const vsg::Descriptors& shared, const WaterVisibility* visibility)
+        const vsg::Descriptors& shared, const WaterVisibility* visibility,
+        std::shared_ptr<Render::OcclusionTest> occlusion)
         : mKind(kind)
         , mSamples(samples)
         , mSize(size)
@@ -145,7 +146,8 @@ namespace MWRender
             vsgUtil::NullBin::create(Bin_SunQuery) };
 
         // The viewport is set by createTargets
-        mRenderGraph = vsg::RenderGraph::create();
+        mRenderGraph = Render::SplitRenderGraph::create();
+        mRenderGraph->occlusion = std::move(occlusion);
         mRenderGraph->viewportStateHint = vsg::STATIC_VIEWPORTSTATE;
         // The default handler would scale the viewport and the render area once more when the size of the
         // framebuffer changes. The view would then draw outside of the texture, which can crash the driver.

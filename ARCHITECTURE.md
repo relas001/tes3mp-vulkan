@@ -41,6 +41,7 @@ Files without a folder are in `apps/openmw/mwrender`.
 | Sky and weather | `weather`, `rain`, `precipitation`, `files/shaders/sky` |
 | Terrain | `terrainstorage`, `components/terrainvsg`, `files/shaders/terrain` |
 | Distant buildings, grass | `objectpaging`, `groundcover` |
+| Leaving out what is hidden | `components/render/occlusion`, `files/shaders/occlusion` |
 | Post processing | `postprocessor`, `postchain`, `components/fx`, `files/shaders/postprocess` |
 | Local map, world map, the character in the inventory | `map`, `worldmap`, `preview` |
 | Camera | `camera`, `viewovershoulder`, `latelatch` |
@@ -69,7 +70,8 @@ The first video and the loading screen for the content files come before all thi
 
 A few things keep the work of the graphics card small. Please don't undo them by accident:
 
-* The world starts with the solid buildings. The ground and the sky come after them, because the buildings hide a lot of both. Everything that may be transparent has to come after these three, see `RenderManager::updateSceneChildren()`.
+* The world starts with the solid buildings. The ground, the distant buildings and the sky come after them, because the first ones hide a lot of the others. Everything that may be transparent has to come after all these, see `RenderManager::updateSceneChildren()`.
+* Ground and distant buildings that are hidden behind something else aren't drawn. The graphics card tests it in the middle of the pass, so the picture is the same as without the test, see `components/render/occlusion`.
 * A shadow map leaves out the objects whose shadow can't reach the picture, see `components/view/shadow`.
 * The reflection and the refraction are only drawn where the water can be seen. That's why the pass of the world is cut in two and they come in between, see `watervisibility` and `components/render/splitgraph`.
 * The triangles of models and terrain are sorted, so that the graphics card can use the result of a vertex for several triangles, see `components/vsgutil/triangleorder`.

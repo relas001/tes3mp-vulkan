@@ -12,6 +12,7 @@
 
 #include <components/pipeline/sets.hpp>
 #include <components/pipeline/terrain.hpp>
+#include <components/render/occlusion.hpp>
 #include <components/vsgutil/arraystate.hpp>
 #include <components/vsgutil/bounds.hpp>
 #include <components/vsgutil/cullnode.hpp>
@@ -295,8 +296,8 @@ namespace TerrainVsg
         sg->prototypeArrayState = arrayState;
         arrayState->parent = sg.get();
 
-        auto cullNode = createCullNode(sg, bounds, batchData, bounds);
-        return { bounds, lod, batchData, cullNode, sg };
+        const vsg::dbox box = worldBox(bounds, heightRange(bounds, batchData, bounds));
+        return { bounds, lod, batchData, vsgUtil::ScopedCullNode::create(vsgUtil::toSphere(box), sg), sg };
     }
 
     Builder::BatchData Builder::getBatchData(const Bounds& bounds, uint8_t lod) const
@@ -314,13 +315,55 @@ namespace TerrainVsg
         vsg::vec2 gridPos = (bounds.min - batch.bounds.min) / bounds.size;
         instance |= static_cast<uint32_t>(gridPos.x) << 16;
         instance |= static_cast<uint32_t>(gridPos.y) << 24;
-        auto draw = vsg::DrawIndexed::create(bindIndexBuffer->indices->data->valueCount(), 1, 0, 0, instance);
+        const uint32_t indexCount = static_cast<uint32_t>(bindIndexBuffer->indices->data->valueCount());
+        auto draw = vsg::DrawIndexed::create(indexCount, 1, 0, 0, instance);
         auto commands = vsg::Commands::create();
         commands->children = { bindIndexBuffer, draw };
-        if (bounds.size < batch.bounds.size)
-            return createCullNode(commands, batch.bounds, batch.data, bounds);
-        else
-            return commands;
+        auto group = Render::OcclusionGroup::create(vsgUtil::toSphere(worldBox(bounds, heightRange(batch, bounds))),
+            worldBoxes(batch, bounds, numVerts - 1, lodFlags), indexCount);
+        group->stateCommands = batch.data.stateCommands;
+        group->children = { commands };
+        return group;
+    }
+
+    std::vector<vsg::dbox> Builder::worldBoxes(
+        const Batch& batch, const Bounds& bounds, uint32_t quads, uint32_t lodFlags) const
+    {
+        // Powers of two like everything here, so each triangle is inside of one box
+        const uint32_t count = std::min({ 4u, quads, static_cast<uint32_t>(bounds.size / Bounds::minSize) });
+        const float size = bounds.size / count;
+        std::vector<Bounds> parts;
+        std::vector<vsg::vec2> heights;
+        for (uint32_t x = 0; x < count; ++x)
+            for (uint32_t y = 0; y < count; ++y)
+            {
+                parts.push_back({ size, bounds.min + vsg::vec2(x, y) * size });
+                heights.push_back(heightRange(batch, parts.back()));
+            }
+
+        // The triangles next to a neighbour with less detail are longer. They can belong to all boxes of that edge.
+        const std::vector<vsg::vec2> own = heights;
+        auto joinEdge = [&](CreateIndexBuffer::Direction direction, uint32_t first, uint32_t step) {
+            if ((lodFlags >> (4 * direction) & 0xf) == 0)
+                return;
+            vsg::vec2 range = own[first];
+            for (uint32_t i = 1; i < count; ++i)
+                range = { std::min(range.x, own[first + i * step].x), std::max(range.y, own[first + i * step].y) };
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                vsg::vec2& height = heights[first + i * step];
+                height = { std::min(height.x, range.x), std::max(height.y, range.y) };
+            }
+        };
+        joinEdge(CreateIndexBuffer::North, count - 1, count);
+        joinEdge(CreateIndexBuffer::East, (count - 1) * count, 1);
+        joinEdge(CreateIndexBuffer::South, 0, count);
+        joinEdge(CreateIndexBuffer::West, 0, 1);
+
+        std::vector<vsg::dbox> boxes;
+        for (size_t i = 0; i < parts.size(); ++i)
+            boxes.push_back(worldBox(parts[i], heights[i]));
+        return boxes;
     }
 
     vsg::vec2 Builder::heightRange(const Bounds& batchBounds, const Builder::BatchData& data, const Bounds& bounds)
@@ -345,12 +388,11 @@ namespace TerrainVsg
         return { minH, maxH };
     }
 
-    vsg::ref_ptr<vsg::Node> Builder::createCullNode(vsg::ref_ptr<vsg::Node> child, const Bounds& batchBounds, const Builder::BatchData& data, const Bounds& bounds) const
+    vsg::dbox Builder::worldBox(const Bounds& bounds, const vsg::vec2& heights) const
     {
-        const vsg::vec2 heights = heightRange(batchBounds, data, bounds);
-        float worldSize = bounds.size * mStorage->cellWorldSize;
-        vsg::vec2 offset = bounds.min * mStorage->cellWorldSize;
-        vsg::dbox bb = { vsg::dvec3(offset.x, offset.y, heights.x), vsg::dvec3(offset.x + worldSize, offset.y + worldSize, heights.y) };
-        return vsgUtil::ScopedCullNode::create(vsgUtil::toSphere(bb), child);
+        const double cell = mStorage->cellWorldSize;
+        const vsg::vec2 max = bounds.max();
+        return { vsg::dvec3(bounds.min.x * cell, bounds.min.y * cell, heights.x),
+            vsg::dvec3(max.x * cell, max.y * cell, heights.y) };
     }
 }

@@ -39,6 +39,7 @@
 #include <vsg/nodes/VertexIndexDraw.h>
 #include <vsg/state/BufferInfo.h>
 #include <vsg/state/ColorBlendState.h>
+#include <vsg/state/DepthStencilState.h>
 #include <vsg/state/GraphicsPipeline.h>
 #include <vsg/state/InputAssemblyState.h>
 #include <vsg/threading/OperationThreads.h>
@@ -61,10 +62,12 @@
 #include <components/misc/threadname.hpp>
 #include <components/mwanimation/color.hpp>
 #include <components/pipeline/mode.hpp>
+#include <components/render/occlusion.hpp>
 #include <components/settings/settings.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/view/pointlight.hpp>
 #include <components/vsgadapters/osgcompat.hpp>
+#include <components/vsgutil/bounds.hpp>
 #include <components/vsgutil/compilecontext.hpp>
 #include <components/vsgutil/cullnode.hpp>
 #include <components/vsgutil/distancelod.hpp>
@@ -86,6 +89,7 @@ namespace MWRender
         constexpr double sCell = Constants::CellSizeInUnits;
         constexpr int sRootSize = 16; // of the chunk tree, in cells
         constexpr int sMergeBlock = 4; // objects are merged per block of this many cells
+        constexpr double sOcclusionBox = 4096.0; // size of the boxes inside of a block, see Render::BoxGrid
         // Limits for chunks that are built but not shown
         constexpr size_t sCachedChunks = 256;
         constexpr size_t sCachedMergedVertices = 1500000;
@@ -168,7 +172,9 @@ namespace MWRender
             return level <= 2 ? 1.0 : level == 3 ? 0.35 : level == 4 ? 0.25 : 0.175;
         }
 
-        VkPrimitiveTopology topology(const vsg::StateGroup& stateGroup)
+        // A part of the pipeline, null if there is none
+        template <class State>
+        const State* pipelineState(const vsg::StateGroup& stateGroup)
         {
             for (const auto& command : stateGroup.stateCommands)
             {
@@ -176,10 +182,23 @@ namespace MWRender
                 if (!bind || !bind->pipeline)
                     continue;
                 for (const auto& state : bind->pipeline->pipelineStates)
-                    if (auto* inputAssembly = dynamic_cast<const vsg::InputAssemblyState*>(state.get()))
-                        return inputAssembly->topology;
+                    if (auto* found = dynamic_cast<const State*>(state.get()))
+                        return found;
             }
-            return VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
+            return nullptr;
+        }
+
+        VkPrimitiveTopology topology(const vsg::StateGroup& stateGroup)
+        {
+            auto* inputAssembly = pipelineState<vsg::InputAssemblyState>(stateGroup);
+            return inputAssembly ? inputAssembly->topology : VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
+        }
+
+        // Without a depth test it can be seen through everything else
+        bool canBeHidden(const vsg::StateGroup& stateGroup)
+        {
+            auto* depthStencil = pipelineState<vsg::DepthStencilState>(stateGroup);
+            return depthStencil && depthStencil->depthTestEnable;
         }
 
         uint32_t indexAt(const vsg::Data& indices, uint32_t i)
@@ -623,9 +642,10 @@ namespace MWRender
             return { vsg::dvec3(center), std::sqrt(static_cast<double>(radius2)) };
         }
 
-        // Bakes the parts of a set into one draw: positions relative to origin, normals with the inverse transpose
+        // Bakes the parts of a set into one draw: positions relative to origin, normals with the inverse transpose.
+        // boxes gets the box of each part.
         vsg::ref_ptr<vsgUtil::MergedDraw> mergeSet(
-            const std::vector<MergePiece>& pieces, const vsg::dvec3& origin, vsg::dbox& box, size_t& vertices)
+            const std::vector<MergePiece>& pieces, const vsg::dvec3& origin, std::vector<vsg::dbox>& boxes)
         {
             const int normalId = static_cast<int>(Pipeline::Mode::NORMAL);
             const MergePiece& first = pieces.front();
@@ -635,7 +655,6 @@ namespace MWRender
                 vertexCount += piece.draw->arrays[0]->data->valueCount();
                 indexCount += piece.draw->indexCount;
             }
-            vertices += vertexCount;
 
             vsg::DataList arrays;
             for (size_t a = 0; a < first.draw->arrays.size(); ++a)
@@ -660,6 +679,7 @@ namespace MWRender
                     {
                         const auto& positions = static_cast<const vsg::vec3Array&>(source);
                         auto& target = static_cast<vsg::vec3Array&>(*merged);
+                        vsg::dbox& box = boxes.emplace_back();
                         for (size_t i = 0; i < positions.size(); ++i)
                         {
                             const vsg::dvec3 world = m * vsg::dvec3(positions[i]);
@@ -947,7 +967,7 @@ namespace MWRender
         {
             Key key;
             bool skipped = false; // it was no longer needed
-            vsg::ref_ptr<vsg::Node> node;
+            ChunkNodes nodes;
             std::vector<vsg::ref_ptr<vsg::BufferInfo>> mergedData;
             size_t mergedVertices = 0;
         };
@@ -1130,7 +1150,7 @@ namespace MWRender
             // Separate objects with their model and distance for sorting
             std::vector<std::tuple<const vsg::Node*, double, vsg::ref_ptr<vsg::Node>>> instances;
             std::map<std::pair<int, int>, MergeBlock> blocks;
-            vsg::dbox box;
+            vsg::dbox instancesBox;
             for (int x = request.key.x; x < request.key.x + request.key.size; ++x)
                 for (int y = request.key.y; y < request.key.y + request.key.size; ++y)
                     for (const ObjectRef& ref : cellRefs(x, y))
@@ -1167,8 +1187,6 @@ namespace MWRender
                         const bool mergeable = collectPieces(*shown, matrix, request.eye, pieces);
                         if (!mergeable && bounds.kind == Kind_Particles)
                             continue;
-                        box.add(sphere.center - vsg::dvec3(radius, radius, radius));
-                        box.add(sphere.center + vsg::dvec3(radius, radius, radius));
                         if (mergeable)
                         {
                             const int cellX = static_cast<int>(std::floor(ref.position[0] / sCell));
@@ -1181,6 +1199,8 @@ namespace MWRender
                         }
                         else
                         {
+                            instancesBox.add(sphere.center - vsg::dvec3(radius, radius, radius));
+                            instancesBox.add(sphere.center + vsg::dvec3(radius, radius, radius));
                             auto transform = vsg::MatrixTransform::create(matrix);
                             transform->addChild(shown);
                             instances.emplace_back(
@@ -1191,6 +1211,7 @@ namespace MWRender
                 return;
 
             std::vector<std::pair<double, vsg::ref_ptr<vsg::Node>>> merged;
+            vsg::dbox mergedBox;
             for (auto& [index, block] : blocks)
             {
                 // Vertices are relative to the middle of the block, floats aren't precise enough for the whole world
@@ -1199,32 +1220,47 @@ namespace MWRender
                     (request.key.y * sCell) + (index.second + 0.5) * size, 0.0);
                 auto transform = vsg::MatrixTransform::create(vsg::translate(origin));
                 vsg::dbox blockBox;
+                Render::BoxGrid opaqueBoxes(sOcclusionBox);
+                uint32_t opaqueIndices = 0;
+                bool hideable = true;
                 for (auto& [key, pieces] : block.sets)
                 {
                     auto stateGroup = vsg::StateGroup::create();
                     stateGroup->stateCommands = pieces.front().stateGroup->stateCommands;
-                    vsg::dbox setBox;
-                    auto draw = mergeSet(pieces, origin, setBox, result.mergedVertices);
+                    std::vector<vsg::dbox> boxes;
+                    auto draw = mergeSet(pieces, origin, boxes);
                     stateGroup->addChild(draw);
+                    vsg::dbox setBox;
+                    for (const vsg::dbox& box : boxes)
+                        setBox.add(box);
                     if (!setBox.valid())
                         continue;
+                    result.mergedVertices += draw->arrays.front()->data->valueCount();
                     result.mergedData.insert(result.mergedData.end(), draw->arrays.begin(), draw->arrays.end());
                     result.mergedData.push_back(draw->indices);
                     blockBox.add(setBox);
                     const vsg::dsphere setBound(
                         (setBox.min + setBox.max) * 0.5 - origin, vsg::length(setBox.max - setBox.min) * 0.5);
+                    // The view draws the sorted sets later than the block, so it doesn't matter for them if the block is
+                    // hidden
                     if (key.bin >= 0)
                         transform->addChild(vsg::DepthSorted::create(key.bin, setBound, stateGroup));
                     else
+                    {
                         transform->addChild(vsgUtil::ScopedCullNode::create(setBound, stateGroup.get()));
+                        for (const vsg::dbox& box : boxes)
+                            opaqueBoxes.add(box);
+                        opaqueIndices += draw->indexCount;
+                        hideable = hideable && canBeHidden(*stateGroup);
+                    }
                 }
                 if (!blockBox.valid())
                     continue;
-                auto cull = vsgUtil::ScopedCullGroup::create(
-                    vsg::dsphere((blockBox.min + blockBox.max) * 0.5, vsg::length(blockBox.max - blockBox.min) * 0.5));
-                cull->children.push_back(transform);
-                merged.emplace_back(block.distance, cull);
-                box.add(blockBox);
+                auto group = Render::OcclusionGroup::create(vsgUtil::toSphere(blockBox),
+                    hideable ? opaqueBoxes.boxes() : std::vector<vsg::dbox>(), opaqueIndices);
+                group->children.push_back(transform);
+                merged.emplace_back(block.distance, group);
+                mergedBox.add(blockBox);
             }
 
             // Nearest first, so that they hide what is behind them. The separate objects are grouped by model, which
@@ -1234,13 +1270,24 @@ namespace MWRender
                 return std::get<0>(a) != std::get<0>(b) ? std::get<0>(a) < std::get<0>(b) : std::get<1>(a) < std::get<1>(b);
             });
 
-            auto chunk = vsgUtil::ScopedCullGroup::create(
-                vsg::dsphere((box.min + box.max) * 0.5, vsg::length(box.max - box.min) * 0.5));
-            chunk->children.reserve(merged.size() + instances.size());
-            for (auto& [distance, node] : merged)
-                chunk->children.push_back(node);
-            for (auto& [model, distance, instance] : instances)
-                chunk->children.push_back(instance);
+            ChunkNodes nodes;
+            auto compileGroup = vsg::Group::create();
+            if (!merged.empty())
+            {
+                auto group = vsgUtil::ScopedCullGroup::create(vsgUtil::toSphere(mergedBox));
+                for (auto& [distance, node] : merged)
+                    group->children.push_back(node);
+                nodes.merged = group;
+                compileGroup->addChild(group);
+            }
+            if (!instances.empty())
+            {
+                auto group = vsgUtil::ScopedCullGroup::create(vsgUtil::toSphere(instancesBox));
+                for (auto& [model, distance, instance] : instances)
+                    group->children.push_back(instance);
+                nodes.separate = group;
+                compileGroup->addChild(group);
+            }
 
             size_t uploadBytes = 0;
             for (const auto& info : result.mergedData)
@@ -1249,7 +1296,7 @@ namespace MWRender
             waitForUploadBudget(uploadBytes);
             bool compiled = false;
             auto compile = vsg::ref_ptr{ new vsgUtil::OperationFunc(
-                [&] { compiled = context.compileContext->compile(chunk); }) };
+                [&] { compiled = context.compileContext->compile(compileGroup); }) };
             compileThread->add(compile);
             compile->wait();
             if (!compiled)
@@ -1257,7 +1304,7 @@ namespace MWRender
                 Log(Debug::Error) << "Object paging: failed to compile chunk " << request.key.x << "," << request.key.y;
                 return;
             }
-            result.node = chunk;
+            result.nodes = nodes;
         }
 
         void loadBounds()
@@ -1379,8 +1426,11 @@ namespace MWRender
     ObjectPaging::ObjectPaging(const MWAnim::Context& context)
         : mContext(context)
     {
-        mRoot = vsg::Group::create();
         mFarLights = vsg::Group::create();
+        mMerged = vsg::Group::create();
+        mSeparate = vsg::Group::create();
+        mRoot = vsg::Group::create();
+        mRoot->children = { mMerged, mSeparate };
     }
 
     ObjectPaging::~ObjectPaging()
@@ -1478,9 +1528,19 @@ namespace MWRender
         Log(Debug::Info) << "Object paging: " << count << " exterior cells, " << models.size() << " models";
     }
 
-    vsg::Node* ObjectPaging::node()
+    vsg::ref_ptr<vsg::Node> ObjectPaging::node() const
     {
         return mRoot;
+    }
+
+    vsg::ref_ptr<vsg::Node> ObjectPaging::mergedObjects() const
+    {
+        return mMerged;
+    }
+
+    vsg::ref_ptr<vsg::Node> ObjectPaging::separateObjects() const
+    {
+        return mSeparate;
     }
 
     bool ObjectPaging::overlapsGrid(const Key& key, const int* grid) const
@@ -1593,7 +1653,7 @@ namespace MWRender
             chunk.wanted = true;
             chunk.staleSince = -1.0;
             chunk.usedFrame = mFrame;
-            if (chunk.built && chunk.node && !waitsForStale(key))
+            if (chunk.built && !chunk.nodes.empty() && !waitsForStale(key))
                 show(chunk);
         }
         {
@@ -1607,18 +1667,22 @@ namespace MWRender
     void ObjectPaging::rebuildChildren()
     {
         // Nearest first, like the objects in a chunk
-        std::vector<std::pair<double, vsg::ref_ptr<vsg::Node>>> shown;
+        std::vector<std::pair<double, const ChunkNodes*>> shown;
         for (const auto& [key, chunk] : mChunks)
-            if (chunk.shown && chunk.node)
-                shown.emplace_back(boxDistance(key.x, key.y, key.size, mSelectedEye), chunk.node);
+            if (chunk.shown)
+                shown.emplace_back(boxDistance(key.x, key.y, key.size, mSelectedEye), &chunk.nodes);
         std::stable_sort(shown.begin(), shown.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        vsg::Group::Children children;
-        children.reserve(shown.size() + 1);
+        mMerged->children.clear();
+        mSeparate->children.clear();
         if (!mFarLights->children.empty())
-            children.push_back(mFarLights);
-        for (auto& [distance, node] : shown)
-            children.push_back(node);
-        mRoot->children = std::move(children);
+            mSeparate->children.push_back(mFarLights);
+        for (const auto& [distance, nodes] : shown)
+        {
+            if (nodes->merged)
+                mMerged->children.push_back(nodes->merged);
+            if (nodes->separate)
+                mSeparate->children.push_back(nodes->separate);
+        }
         mChildrenDirty = false;
     }
 
@@ -1875,14 +1939,14 @@ namespace MWRender
                 continue;
             }
             chunk.built = true;
-            detach(chunk.node);
-            chunk.node = std::move(result.node);
+            detach(chunk.nodes);
+            chunk.nodes = std::move(result.nodes);
             chunk.mergedData = std::move(result.mergedData);
             chunk.mergedVertices = result.mergedVertices;
             chunk.usedFrame = mFrame;
             if (chunk.shown)
                 mChildrenDirty = true; // built again because of a disabled object, takes the place of the old one
-            else if (chunk.wanted && chunk.node && !waitsForStale(result.key))
+            else if (chunk.wanted && !chunk.nodes.empty() && !waitsForStale(result.key))
                 show(chunk);
         }
 
@@ -1919,10 +1983,14 @@ namespace MWRender
     }
 
     // The graphics card may still be drawing what was visible a moment ago
-    void ObjectPaging::detach(vsg::ref_ptr<vsg::Node> node) const
+    void ObjectPaging::detach(const ChunkNodes& nodes) const
     {
-        if (node && mContext.compileContext)
-            mContext.compileContext->detach(node);
+        if (!mContext.compileContext)
+            return;
+        if (nodes.merged)
+            mContext.compileContext->detach(nodes.merged);
+        if (nodes.separate)
+            mContext.compileContext->detach(nodes.separate);
     }
 
     // Removes the chunks that haven't been used for the longest time
@@ -1949,7 +2017,7 @@ namespace MWRender
             auto found = mChunks.find(key);
             --count;
             vertices -= found->second.mergedVertices;
-            detach(found->second.node);
+            detach(found->second.nodes);
             mChunks.erase(found);
         }
     }
@@ -1999,7 +2067,7 @@ namespace MWRender
     void ObjectPaging::showReplacements(const Key& key)
     {
         for (auto& [other, chunk] : mChunks)
-            if (chunk.wanted && chunk.built && chunk.node && other.overlaps(key) && !waitsForStale(other))
+            if (chunk.wanted && chunk.built && !chunk.nodes.empty() && other.overlaps(key) && !waitsForStale(other))
                 show(chunk);
     }
 

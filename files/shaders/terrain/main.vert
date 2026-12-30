@@ -45,10 +45,9 @@ void main()
     vec2 gridPos = vec2((gl_InstanceIndex >> 16)&0xff, (gl_InstanceIndex >> 24)&0xff);
     float scale = 1.0 / (1 << shiftSize);
     vec2 uv = scale * (gridPos + vert / float(numVerts-1));
-    ivec2 texSize = textureSize(heightMap, 0);
-    // Texel centers. Otherwise the vertices at the edge would get a wrong height.
-    vec2 vertexCoord = (uv - 0.5) * (texSize - 1) / texSize + 0.5;
-    float height = texture(heightMap, vertexCoord).x;
+    // Each vertex has its own texel. A filter could change the height, see Builder::worldBoxes.
+    ivec2 texel = ivec2(round(uv * (textureSize(heightMap, 0) - 1)));
+    float height = texelFetch(heightMap, texel, 0).x;
     vec3 cameraPos = (inverse(pc.modelview) * vec4(0,0,0,1)).xyz;
     vec2 cameraCellPos = cameraPos.xy / cellWorldSize; // = scene.cameraCellCalculatedFromDoubleMatrix;
     vec2 offset = (batch.origin - cameraCellPos) * cellWorldSize;
@@ -62,7 +61,7 @@ void main()
     if (depthPass != 0)
         return;
 
-    vec3 normal = texture(normalMap, vertexCoord).xyz;
+    vec3 normal = texelFetch(normalMap, texel, 0).xyz;
     vec3 viewNormal = normalize((inverse(transpose(pc.modelview)) * vec4(normal, 0)).xyz);
     vert_out.viewPos = viewPos.xyz;
     vert_out.texCoord = uv;

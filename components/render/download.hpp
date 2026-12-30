@@ -8,6 +8,9 @@
 
 namespace Render
 {
+    // For buffers that the processor reads. It reads cached memory many times faster than the first host visible type.
+    VkMemoryPropertyFlags readbackMemoryProperties(vsg::Device* device, uint32_t memoryTypeBits);
+
     std::pair<vsg::ref_ptr<vsg::Commands>, vsg::ref_ptr<vsg::Image>> createDownloadCommands(
         vsg::Device* device, vsg::ref_ptr<vsg::Image> srcImage, VkRect2D srcRect, VkFormat srcImageFormat,
         VkImageLayout srcImageLayout, std::optional<VkExtent2D> dstExtent = {});

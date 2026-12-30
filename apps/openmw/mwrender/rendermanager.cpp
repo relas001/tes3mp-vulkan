@@ -46,9 +46,11 @@
 #include <components/mwanimation/object.hpp>
 #include <components/pipeline/builder.hpp>
 #include <components/pipeline/sets.hpp>
+#include <components/render/condition.hpp>
 #include <components/render/download.hpp>
 #include <components/render/engine.hpp>
 #include <components/render/lowlatency.hpp>
+#include <components/render/occlusion.hpp>
 #include <components/render/screen.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/settings/settings.hpp>
@@ -441,15 +443,32 @@ namespace MWRender
         // have to exist before it.
         mRttContext = context;
         const uint32_t waterImages = waterImageSize();
-        if (WaterVisibility::sSupport.test && !Misc::isSwitchedOff("watertest"))
+        if (Render::Condition::sSupported)
+            Render::Condition::load(*context->device);
+        if (WaterVisibility::sSupported && !Misc::isSwitchedOff("watertest"))
             mWaterVisibility = std::make_unique<WaterVisibility>(context->device, resourceSystem->shaderOptions);
+
+        // The world and the two views of the water. The setting can be changed while playing.
+        std::array<std::shared_ptr<Render::OcclusionTest>, 3> occlusionTests;
+        Render::OcclusionTest::sEnabled = Settings::Manager::getBool("occlusion culling", "Camera");
+        if (Render::OcclusionTest::sSupported && !Misc::isSwitchedOff("occlusion"))
+        {
+            const auto pipeline = Render::OcclusionTest::createPipeline(resourceSystem->shaderOptions);
+            const auto waterVisible = mWaterVisibility ? mWaterVisibility->visible() : vsg::ref_ptr<vsg::BufferInfo>();
+            for (size_t i = 0; i < occlusionTests.size(); ++i)
+                occlusionTests[i] = std::make_shared<Render::OcclusionTest>(
+                    context->device, pipeline, i == 0 ? vsg::ref_ptr<vsg::BufferInfo>() : waterVisible);
+        }
+
         mReflection = std::make_unique<WaterView>(WaterView::Kind::Reflection, *context, mEngine.sceneSamples(),
             waterImages, mRecordProjectionMatrix, *resourceSystem->shaderOptions,
-            vsg::Descriptors{ env, View::dummyShadowMap(), View::dummyShadowSampler() }, mWaterVisibility.get());
+            vsg::Descriptors{ env, View::dummyShadowMap(), View::dummyShadowSampler() }, mWaterVisibility.get(),
+            occlusionTests[1]);
         vsg::Descriptors refractionShared{ env };
         refractionShared.insert(refractionShared.end(), shadowDescriptors.begin(), shadowDescriptors.end());
         mRefraction = std::make_unique<WaterView>(WaterView::Kind::Refraction, *context, mEngine.sceneSamples(),
-            waterImages, mRecordProjectionMatrix, *resourceSystem->shaderOptions, refractionShared, mWaterVisibility.get());
+            waterImages, mRecordProjectionMatrix, *resourceSystem->shaderOptions, refractionShared, mWaterVisibility.get(),
+            occlusionTests[2]);
         mWaterScene = vsg::Switch::create();
         // Small feature culling. The water passes have their own threshold.
         const bool smallFeatureCulling = Settings::Manager::getBool("small feature culling", "Camera");
@@ -595,6 +614,10 @@ namespace MWRender
             else
                 windowGraph->split = split;
         }
+        if (sPostProcessor)
+            sPostProcessor->setOcclusionTest(occlusionTests[0]);
+        else
+            windowGraph->occlusion = occlusionTests[0];
 
         // The graph has no window to take the viewport from
         mGuiRenderGraph = vsg::RenderGraph::create();
@@ -768,6 +791,9 @@ namespace MWRender
             objectsToCompile->addChild(mWaterVisibility->split()->between);
             objectsToCompile->addChild(mWaterVisibility->createCover(false));
         }
+        for (const auto& test : occlusionTests)
+            if (test)
+                objectsToCompile->addChild(test->boxes());
         mCompileOp = new vsgUtil::CompileOp(objectsToCompile, mCompileContext->clone(Mask_Water|Mask_Sky));
         mOperationThreads->add(mCompileOp);
         createIntersectorScene();
@@ -847,7 +873,7 @@ namespace MWRender
         {
             children.push_back(mScene->getObjects());
             if (sObjectPaging)
-                children.push_back(vsg::ref_ptr<vsg::Node>(sObjectPaging->node()));
+                children.push_back(sObjectPaging->node());
         }
         if (Settings::shadows().mActorShadows)
             children.push_back(mScene->getActors());
@@ -881,22 +907,23 @@ namespace MWRender
         updateWaterPasses();
         mSimpleWater->setEnabled(mRenderModes[Render_Water]);
         const bool sky = mRenderModes[Render_Sky] && !Misc::isSwitchedOff("sky");
-        if (sky)
-            mWaterScene->addChild(Mask_Sky, mWaterSky);
-        // The frame starts with the solid buildings, then come the ground and the sky, so less of them has to be shaded.
-        // Everything that may be transparent has to come after these three.
+        // The frame starts with the solid buildings, then come the ground, the distant objects and the sky, so less of
+        // them has to be shaded. Everything that may be transparent has to come after these.
         if (mRenderModes[Render_Scene])
         {
             if (!Misc::isSwitchedOff("objects"))
                 mSceneRoot->addChild(StaticBatches::Chunks::create());
+            auto distant = Render::OcclusionScene::create();
             if (mRenderModes[Render_Terrain] && !Misc::isSwitchedOff("terrain"))
-            {
-                mSceneRoot->addChild(mTerrainView->node());
-                mWaterScene->addChild(Mask_Terrain, mTerrainView->node());
-            }
+                distant->addChild(Mask_Terrain, mTerrainView->node());
+            if (sObjectPaging)
+                distant->addChild(Mask_Static, sObjectPaging->mergedObjects());
+            mSceneRoot->addChild(distant);
+            mWaterScene->addChild(Mask_Terrain | Mask_Static, distant);
         }
         if (sky)
         {
+            mWaterScene->addChild(Mask_Sky, mWaterSky);
             mSceneRoot->addChild(mSky->node());
             if (auto precipitation = mSky->precipitationNode())
                 mSceneRoot->addChild(precipitation);
@@ -918,8 +945,8 @@ namespace MWRender
         }
         if (sObjectPaging)
         {
-            mSceneRoot->addChild(vsg::ref_ptr<vsg::Node>(sObjectPaging->node()));
-            mWaterScene->addChild(Mask_Static, vsg::ref_ptr<vsg::Node>(sObjectPaging->node()));
+            mSceneRoot->addChild(sObjectPaging->separateObjects());
+            mWaterScene->addChild(Mask_Static, sObjectPaging->separateObjects());
         }
         if (!Misc::isSwitchedOff("actors"))
         {
@@ -2024,6 +2051,8 @@ namespace MWRender
                 mViewDistance = Settings::camera().mViewingDistance;
                 updateProjectionMatrix();
             }
+            else if (it->first == "Camera" && it->second == "occlusion culling")
+                Render::OcclusionTest::sEnabled = Settings::Manager::getBool("occlusion culling", "Camera");
             else if (it->first == "Water")
                 waterChanged = true;
             else if (it->first == "Shaders" && it->second == "minimum interior brightness")

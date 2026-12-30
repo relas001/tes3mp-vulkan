@@ -82,6 +82,8 @@ set(SHADER_FILES
     water/visibility/test.frag
     water/visibility/evaluate.comp
     water/visibility/cover.vert
+    occlusion/box.vert
+    occlusion/box.frag
     gui/gui.vert
     gui/gui.frag
     sky/atmosphere/inout.glsl

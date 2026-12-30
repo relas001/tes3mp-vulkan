@@ -19,9 +19,13 @@ namespace vsg
     class Image;
     class ImageMemoryBarrier;
     class Options;
-    class RenderGraph;
     class StateGroup;
     class View;
+}
+namespace Render
+{
+    class OcclusionTest;
+    class SplitRenderGraph;
 }
 namespace View
 {
@@ -90,9 +94,11 @@ namespace MWRender
         // shared: view descriptors that are the same as in the main view (environment map, shadow map and its
         // sampler)
         // visibility: may be null, then the visible parts of the water are only known roughly
+        // occlusion: leaves out the hidden parts of the scene, may be null
         WaterView(Kind kind, vsg::Context& context, VkSampleCountFlagBits samples, uint32_t size,
             vsg::ref_ptr<vsg::ProjectionMatrix> projection, const vsg::Options& shaderOptions,
-            const vsg::Descriptors& shared, const WaterVisibility* visibility);
+            const vsg::Descriptors& shared, const WaterVisibility* visibility,
+            std::shared_ptr<Render::OcclusionTest> occlusion);
         ~WaterView();
 
         // The light grid and the render pass of this view
@@ -138,7 +144,7 @@ namespace MWRender
         vsg::ref_ptr<WaterViewMatrix> mViewMatrix;
         vsg::ref_ptr<vsg::Camera> mCamera;
         vsg::ref_ptr<vsg::View> mView;
-        vsg::ref_ptr<vsg::RenderGraph> mRenderGraph;
+        vsg::ref_ptr<Render::SplitRenderGraph> mRenderGraph;
         vsg::ref_ptr<vsg::StateGroup> mSceneState;
         // Skips small objects and everything behind the clip plane
         vsg::ref_ptr<vsgUtil::CullScope> mCullScope;

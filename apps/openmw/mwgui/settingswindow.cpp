@@ -18,6 +18,7 @@
 #include <components/debug/debuglog.hpp>
 #include <components/misc/stringops.hpp>
 #include <components/misc/constants.hpp>
+#include <components/render/occlusion.hpp>
 #include <components/widgets/sharedstatebutton.hpp>
 #include <components/settings/settings.hpp>
 #include <components/resource/resourcesystem.hpp>
@@ -139,7 +140,12 @@ namespace MWGui
             std::string type = getSettingType(current);
             if (type == checkButtonType)
             {
-                std::string initialValue = Settings::Manager::getBool(getSettingName(current),
+                // Not every graphics card can do this one
+                const bool supported
+                    = getSettingName(current) != "occlusion culling" || Render::OcclusionTest::sSupported;
+                if (!supported)
+                    current->setEnabled(false);
+                std::string initialValue = supported && Settings::Manager::getBool(getSettingName(current),
                                                                       getSettingCategory(current))
                         ? "#{sOn}" : "#{sOff}";
                 current->castType<MyGUI::Button>()->setCaptionWithReplacing(initialValue);

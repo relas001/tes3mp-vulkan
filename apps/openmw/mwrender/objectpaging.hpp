@@ -58,7 +58,11 @@ namespace MWRender
         void setStore(const MWWorld::ESMStore& store, const VFS::Manager& vfs,
             const boost::filesystem::path& cacheDirectory, ToUTF8::FromType encoding);
 
-        vsg::Node* node();
+        // Everything
+        vsg::ref_ptr<vsg::Node> node() const;
+        // The same in two parts: the merged objects are for a Render::OcclusionScene, the rest also has the lights
+        vsg::ref_ptr<vsg::Node> mergedObjects() const;
+        vsg::ref_ptr<vsg::Node> separateObjects() const;
 
         // The loaded cells, x1 and y1 not included
         void setActiveGrid(int x0, int y0, int x1, int y1);
@@ -92,9 +96,17 @@ namespace MWRender
                 return x < rhs.x + rhs.size && x + size > rhs.x && y < rhs.y + rhs.size && y + size > rhs.y;
             }
         };
+        struct ChunkNodes
+        {
+            // Null if there is nothing in the chunk
+            vsg::ref_ptr<vsg::Node> merged;
+            vsg::ref_ptr<vsg::Node> separate;
+
+            bool empty() const { return !merged && !separate; }
+        };
         struct Chunk
         {
-            vsg::ref_ptr<vsg::Node> node; // null if there is nothing in the chunk
+            ChunkNodes nodes;
             bool built = false;
             bool requested = false;
             bool shown = false;
@@ -130,7 +142,7 @@ namespace MWRender
         bool waitsForStale(const Key& key) const; // an old chunk is still shown there
         void showReplacements(const Key& key);
         void dropStale(const vsg::dvec3& eye, float viewDistance, bool cellsReady);
-        void detach(vsg::ref_ptr<vsg::Node> node) const;
+        void detach(const ChunkNodes& nodes) const;
         void trimCache();
         void releaseMergedData();
         void rebuildChildren();
@@ -141,6 +153,8 @@ namespace MWRender
         MWAnim::Context mContext;
         std::unique_ptr<Worker> mWorker;
         vsg::ref_ptr<vsg::Group> mRoot;
+        vsg::ref_ptr<vsg::Group> mMerged;
+        vsg::ref_ptr<vsg::Group> mSeparate;
         std::map<Key, Chunk> mChunks;
         int mGrid[4] = { 0, 0, 0, 0 }; // x0, y0, x1, y1
         bool mGridKnown = false;

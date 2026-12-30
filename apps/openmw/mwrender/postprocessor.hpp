@@ -119,8 +119,9 @@ namespace MWRender
         // the output pass would only copy the image. Has to be called after the view of the world is set and before
         // scenePass() and outputPass() are used.
         void setWindowGraph(vsg::ref_ptr<vsg::RenderGraph> windowGraph, VkImageLayout presentLayout);
-        // After setWindowGraph()
+        // For the graphs that draw the world, after setWindowGraph()
         void setSplit(std::shared_ptr<const Render::SplitRenderGraph::Split> split);
+        void setOcclusionTest(std::shared_ptr<Render::OcclusionTest> test);
 
         // sceneGraph() with the barriers around it, this is what the command graph gets
         vsg::ref_ptr<vsg::Node> scenePass() const;

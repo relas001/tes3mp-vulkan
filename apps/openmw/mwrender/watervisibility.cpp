@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include <vsg/app/RecordTraversal.h>
 #include <vsg/commands/Commands.h>
@@ -25,6 +26,7 @@
 
 #include <components/pipeline/layout.hpp>
 #include <components/pipeline/sets.hpp>
+#include <components/render/condition.hpp>
 #include <components/view/barriers.hpp>
 #include <components/vsgutil/readshader.hpp>
 
@@ -58,7 +60,7 @@ namespace MWRender
         }
     }
 
-    WaterVisibility::Support WaterVisibility::sSupport;
+    bool WaterVisibility::sSupported = false;
 
     // The same as WaterVisibilityData in water/visibility/data.glsl
     struct WaterVisibility::Data
@@ -113,24 +115,13 @@ namespace MWRender
     {
     public:
         std::shared_ptr<const Render::SplitRenderGraph::Split> split;
-        vsg::ref_ptr<vsg::Buffer> buffer;
-        PFN_vkCmdBeginConditionalRenderingEXT begin = nullptr;
-        PFN_vkCmdEndConditionalRenderingEXT end = nullptr;
+        vsg::ref_ptr<vsg::BufferInfo> visible;
         void accept(vsg::RecordTraversal& visitor) const override
         {
-            if (!split->enabled)
-            {
-                traverse(visitor);
-                return;
-            }
-            vsg::CommandBuffer& commands = *visitor.getCommandBuffer();
-            VkConditionalRenderingBeginInfoEXT info = {};
-            info.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
-            info.buffer = buffer->vk(commands.deviceID);
-            info.offset = offsetof(Data, visible);
-            begin(commands, &info);
+            std::optional<Render::Condition> condition;
+            if (split->enabled)
+                condition.emplace(*visitor.getCommandBuffer(), *visible->buffer, visible->offset);
             traverse(visitor);
-            end(commands);
         }
     };
 
@@ -139,16 +130,16 @@ namespace MWRender
         , mClear(Clear::create())
     {
         VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
-            | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        VkPipelineStageFlags readStages = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
-        VkAccessFlags readAccess = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
-        if (sSupport.conditionalRendering)
+            | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VkPipelineStageFlags readStages = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
+            | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        VkAccessFlags readAccess
+            = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+        if (Render::Condition::sSupported)
         {
             usage |= VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT;
             readStages |= VK_PIPELINE_STAGE_CONDITIONAL_RENDERING_BIT_EXT;
             readAccess |= VK_ACCESS_CONDITIONAL_RENDERING_READ_BIT_EXT;
-            device->getProcAddr(mBeginCondition, "vkCmdBeginConditionalRenderingEXT");
-            device->getProcAddr(mEndCondition, "vkCmdEndConditionalRenderingEXT");
         }
         mBuffer = vsg::createBufferAndMemory(
             device, sizeof(Data), usage, VK_SHARING_MODE_EXCLUSIVE, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -235,15 +226,18 @@ namespace MWRender
 
     vsg::ref_ptr<vsg::Node> WaterVisibility::createCondition(vsg::ref_ptr<vsg::Node> child) const
     {
-        if (!mBeginCondition || !mEndCondition)
+        if (!Render::Condition::sSupported)
             return child;
         auto condition = Condition::create();
         condition->split = mSplit;
-        condition->buffer = mBuffer;
-        condition->begin = mBeginCondition;
-        condition->end = mEndCondition;
+        condition->visible = visible();
         condition->children = { child };
         return condition;
+    }
+
+    vsg::ref_ptr<vsg::BufferInfo> WaterVisibility::visible() const
+    {
+        return vsg::BufferInfo::create(mBuffer, offsetof(Data, visible), sizeof(Data::visible));
     }
 
     void WaterVisibility::update(bool enabled, float distortion, uint32_t imageSize)

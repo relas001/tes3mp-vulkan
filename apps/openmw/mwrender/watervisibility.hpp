@@ -11,6 +11,7 @@
 
 namespace vsg
 {
+    class BufferInfo;
     class DescriptorSet;
     class Options;
     class PipelineLayout;
@@ -32,13 +33,8 @@ namespace MWRender
     class WaterVisibility
     {
     public:
-        // Set before the device is created
-        struct Support
-        {
-            bool test = false; // fragment shaders may write to buffers
-            bool conditionalRendering = false;
-        };
-        static Support sSupport;
+        // Fragment shaders may write to buffers. Set before the device is created.
+        static bool sSupported;
 
         WaterVisibility(vsg::Device* device, vsg::ref_ptr<const vsg::Options> shaderOptions);
         ~WaterVisibility();
@@ -50,6 +46,9 @@ namespace MWRender
         // Skips the draw calls and compute shaders of the child if there's no visible water. It has to be completely
         // inside or completely outside of a render pass.
         vsg::ref_ptr<vsg::Node> createCondition(vsg::ref_ptr<vsg::Node> child) const;
+
+        // A number that is 0 if there's no visible water. Known after the first part of the frame.
+        vsg::ref_ptr<vsg::BufferInfo> visible() const;
 
         // For the graph of the world
         std::shared_ptr<Render::SplitRenderGraph::Split> split() const { return mSplit; }
@@ -72,8 +71,6 @@ namespace MWRender
         vsg::ref_ptr<Clear> mClear;
         vsg::ref_ptr<vsg::Node> mTest;
         vsg::StateCommands mCoverState;
-        PFN_vkCmdBeginConditionalRenderingEXT mBeginCondition = nullptr;
-        PFN_vkCmdEndConditionalRenderingEXT mEndCondition = nullptr;
     };
 }
 
