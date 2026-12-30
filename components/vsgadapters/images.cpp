@@ -46,6 +46,8 @@ namespace vsgAdapters
         };
         static_assert(sizeof(DdsHeader) == 128);
 
+        constexpr uint32_t sHasDepth = 0x800000; // in the flags of the header
+        constexpr uint32_t sCubemap = 0x200;
         constexpr uint32_t sCubemapOrVolume = 0x200200;
 
         enum DdsFormatFlags : uint32_t
@@ -99,15 +101,15 @@ namespace vsgAdapters
             uint8_t get(uint32_t pixel) const { return mValues[(pixel & mMask) >> mShift]; }
         };
 
-        // Turns a DDS file without compression into R8G8B8A8
+        // Turns a DDS file without compression into R8G8B8A8. Only the first layer of a volume is used, the same as in
+        // OpenMW.
         vsg::ref_ptr<vsg::Data> convertDds(const std::vector<uint8_t>& file)
         {
             constexpr uint32_t maxSize = 16384;
             constexpr size_t paletteSize = 256 * 4;
 
             DdsHeader header;
-            if (!readHeader(file, header) || (header.format.flags & Format_FourCC)
-                || (header.caps[1] & sCubemapOrVolume))
+            if (!readHeader(file, header) || (header.format.flags & Format_FourCC) || (header.caps[1] & sCubemap))
                 return {};
             if (header.width == 0 || header.width > maxSize || header.height == 0 || header.height > maxSize)
                 return {};
@@ -152,36 +154,44 @@ namespace vsgAdapters
 
             const uint32_t bytesPerPixel = bits / 8;
             const uint32_t levelCount = std::clamp(header.mipLevels, 1u, maxMipLevels(header));
+            const uint32_t layers = (header.flags & sHasDepth) ? std::max(1u, header.depth) : 1;
             auto mipmapLayout = vsg::MipmapLayout::create();
+            std::vector<std::pair<size_t, size_t>> levels; // the first byte in the file, the number of pixels
             size_t pixelCount = 0;
             for (uint32_t i = 0; i < levelCount; ++i)
             {
                 const uint32_t width = std::max(1u, header.width >> i), height = std::max(1u, header.height >> i);
-                const size_t end = pixelCount + size_t(width) * height;
-                if (source + end * bytesPerPixel > file.size())
+                const size_t count = size_t(width) * height;
+                if (source + count * bytesPerPixel > file.size())
                     break;
+                levels.emplace_back(source, count);
                 mipmapLayout->mipmaps.emplace_back(width, height, 1, static_cast<uint32_t>(pixelCount * 4));
-                pixelCount = end;
+                pixelCount += count;
+                source += count * bytesPerPixel * std::max(1u, layers >> i);
             }
             if (pixelCount == 0)
                 return {};
 
             const Channel redChannel(red, 0), greenChannel(green, 0), blueChannel(blue, 0), alphaChannel(alpha, 255);
             auto* pixels = new vsg::ubvec4[pixelCount];
-            const uint8_t* in = file.data() + source;
-            for (size_t i = 0; i < pixelCount; ++i, in += bytesPerPixel)
+            auto* out = pixels;
+            for (const auto& [begin, count] : levels)
             {
-                uint32_t pixel = 0;
-                for (uint32_t byte = 0; byte < bytesPerPixel; ++byte)
-                    pixel |= uint32_t(in[byte]) << (8 * byte);
-                if (palette)
+                const uint8_t* in = file.data() + begin;
+                for (size_t i = 0; i < count; ++i, in += bytesPerPixel, ++out)
                 {
-                    const uint8_t* color = palette + pixel * 4;
-                    pixels[i].set(color[0], color[1], color[2], color[3]);
+                    uint32_t pixel = 0;
+                    for (uint32_t byte = 0; byte < bytesPerPixel; ++byte)
+                        pixel |= uint32_t(in[byte]) << (8 * byte);
+                    if (palette)
+                    {
+                        const uint8_t* color = palette + pixel * 4;
+                        out->set(color[0], color[1], color[2], color[3]);
+                    }
+                    else
+                        out->set(redChannel.get(pixel), greenChannel.get(pixel), blueChannel.get(pixel),
+                            alphaChannel.get(pixel));
                 }
-                else
-                    pixels[i].set(redChannel.get(pixel), greenChannel.get(pixel), blueChannel.get(pixel),
-                        alphaChannel.get(pixel));
             }
 
             vsg::Data::Properties properties(VK_FORMAT_R8G8B8A8_UNORM);
