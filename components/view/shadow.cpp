@@ -31,12 +31,17 @@ namespace
     // The nearest map is drawn in every frame, the next one in every second and the others in every fourth. Only one of
     // the far maps has its turn in a frame.
     constexpr uint32_t sPeriod[] = { 1, 2, 4, 4 };
-    constexpr uint32_t sTurn[] = { 0, 1, 2, 0 };
-    // At low frame rates they are drawn more often
+    // At high frame rates they are drawn less often, and at low ones more often
+    constexpr std::chrono::milliseconds sMinAge[] = { std::chrono::milliseconds(0), std::chrono::milliseconds(12),
+        std::chrono::milliseconds(26), std::chrono::milliseconds(26) };
     constexpr auto sMaxAge = std::chrono::milliseconds(50);
     // How far the camera can turn, in degrees, and move, as a part of the radius, before a map has to be drawn again
     constexpr double sTurnMargin[] = { 0.0, 10.0, 20.0, 20.0 };
     constexpr double sMoveMargin = 0.05;
+    // How far a map reaches towards the sun and away from it, as a multiple of the radius. The light comes at an angle, so
+    // the square contains things that are farther away than its sides. The depth has 16 bits: one step is a fifth of a
+    // texel if the map has 4096 of them.
+    constexpr double sDepthRadius = 3.0;
     // The filters read a few texels around a position, and the first person hands have an angle of view of their own
     constexpr double sTexelMargin = 8.0;
     constexpr double sNearMargin = 128.0;
@@ -221,7 +226,8 @@ namespace View
         depthPass->cullMode = frontFaceCulling ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE;
         baseView->overridePipelineStates = { depthPass };
 
-        const auto format = VK_FORMAT_D32_SFLOAT;
+        // Writing the depth takes most of the time, and 32 bits would take a lot longer
+        const auto format = VK_FORMAT_D16_UNORM;
 
         auto image = vsgUtil::createImage(format, VkExtent2D{ res, res }, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         image->arrayLayers = numCascades;
@@ -335,14 +341,23 @@ namespace View
         const auto now = std::chrono::steady_clock::now();
         const vsg::dvec3& eye = camera.eye;
         const ViewShape visible(camera, tangents, 0.0);
-        // The depth range is the same for all maps, so each of them is valid for everything inside its square. The light
-        // comes at an angle, so a square contains things that are farther away than its sides.
-        const double depthRadius = distances.back() * 1.5;
-        // With depth clamp everything between the sun and the map casts a shadow. Without it there has to be some extra
-        // space.
-        const double zNear = mDepthClamp ? 0.0 : -2.0 * depthRadius;
-        const double zFar = 2.0 * depthRadius;
-        mDepthRange = zFar - zNear;
+
+        // The far map that has waited the longest, compared to its period
+        int turn = 0;
+        double longest = 0.0;
+        for (int i = 1; i < numCascades; ++i)
+        {
+            const Cascade& cascade = mCascades[i];
+            const uint32_t frames = mFrame - cascade.frame;
+            if (frames < sPeriod[i] || now - cascade.drawn < sMinAge[i])
+                continue;
+            const double waited = static_cast<double>(frames) / sPeriod[i];
+            if (waited > longest)
+            {
+                longest = waited;
+                turn = i;
+            }
+        }
 
         for (int i = 0; i < numCascades; ++i)
         {
@@ -351,7 +366,7 @@ namespace View
             // Shaders can read the maps even if nothing casts a shadow, so each of them is cleared once
             const bool draw = !cascade.cleared
                 || (mActive
-                    && (mFrame % sPeriod[i] == sTurn[i] || !cascade.valid || cascade.radius != radius
+                    && (i == 0 || i == turn || !cascade.valid || cascade.radius != radius
                         || now - cascade.drawn > sMaxAge || vsg::length(eye - cascade.eye) > radius * sMoveMargin
                         || !visible.isInside(cascade.sides)));
             cascade.pass->children[0].mask = draw ? vsg::MASK_ALL : vsg::MASK_OFF;
@@ -374,6 +389,11 @@ namespace View
             const vsg::dvec3 center
                 = eye + side * (std::round(x / texel) * texel - x) + up * (std::round(y / texel) * texel - y);
 
+            // With depth clamp everything between the sun and the map casts a shadow. Without it there has to be some
+            // extra space.
+            const double depthRadius = radius * sDepthRadius;
+            const double zNear = mDepthClamp ? 0.0 : -2.0 * depthRadius;
+            const double zFar = 2.0 * depthRadius;
             *cascade.lookAt = vsg::LookAt(center - forward * depthRadius, center, up);
             *cascade.ortho = vsg::Orthographic(-radius, radius, -radius, radius, zNear, zFar);
             const vsg::dmat4 clipSpaceToUv(0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 0.5, 0.0, 1.0);
@@ -397,12 +417,13 @@ namespace View
             cascade.valid = mActive;
             cascade.cleared = true;
             cascade.drawn = now;
+            cascade.frame = mFrame;
         }
     }
 
     void Shadow::apply(const vsg::dmat4& invView, float maxLength, Pipeline::Data::Scene& data) const
     {
-        data.lightDiffuse.a = static_cast<float>(maxLength / mDepthRange);
+        data.lightDiffuse.a = maxLength;
         for (int i = 0; i < maxCascades; ++i)
         {
             const bool active = mActive && i < numCascades;

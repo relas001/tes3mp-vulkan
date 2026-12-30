@@ -7,7 +7,7 @@ struct Scene
     mat4 viewToCascadeProj[4];
     // The size of the maps in units, 0 in views without shadows
     vec4 cascadeWidths;
-    // .a: inside, how far the shadows reach in the depth of the shadow maps. 0 = no limit.
+    // .a: inside, how far the shadows reach in units. 0 = no limit.
     vec4 lightDiffuse;
     vec4 lightSpecular;
     vec4 lightViewPos;

@@ -47,12 +47,12 @@ namespace View
             bool valid = false;
             bool cleared = false; // drawn at least once
             std::chrono::steady_clock::time_point drawn;
+            uint32_t frame = 0; // when it was drawn
         };
         std::vector<Cascade> mCascades;
         vsg::ref_ptr<vsg::Descriptor> mShadowMap;
         vsg::ref_ptr<vsg::Descriptor> mShadowSampler;
         const bool mDepthClamp;
-        double mDepthRange = 1.0;
         bool mActive = false;
         uint32_t mFrame = 0;
 

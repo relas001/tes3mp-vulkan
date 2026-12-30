@@ -77,6 +77,13 @@ const vec2 poissonDisk[16] = {
     vec2(0.14383161, -0.14100790)
 };
 
+// How much the depth in a map changes within one unit
+float shadowDepthScale(int index)
+{
+    mat4 matrix = scene.viewToCascadeProj[index];
+    return length(vec3(matrix[0].z, matrix[1].z, matrix[2].z));
+}
+
 // Based on "Percentage-Closer Soft Shadows", Randima Fernando, NVIDIA Corporation
 float shadowPCSS(vec3 coord, float resolution, int index)
 {
@@ -101,9 +108,7 @@ float shadowPCSS(vec3 coord, float resolution, int index)
         return 1;
 
     // Step 2 - penumbra estimation. It grows with the distance to the blocker, by 1% for the usual size of the sun.
-    mat4 matrix = scene.viewToCascadeProj[index];
-    float depthRange = 1.0 / length(vec3(matrix[0].z, matrix[1].z, matrix[2].z));
-    float blockerDistance = (blockerDepth / blockers - coord.z) * depthRange;
+    float blockerDistance = (blockerDepth / blockers - coord.z) / shadowDepthScale(index);
     float radius = max(blockerDistance * lightSize / 800.0 / mapWidth, 1.5 / resolution);
 
     // Step 3 - percentage-closer filtering
@@ -136,6 +141,7 @@ float cascadeShadow(vec3 viewPos, vec3 normal, float NdotL, float resolution, in
     float limit = scene.lightDiffuse.a;
     if (limit > 0)
     {
+        limit *= shadowDepthScale(index);
         float lit = filterShadow(coord, resolution, index);
         if (lit < 1)
             lit += 1 - 0.5 * (filterShadow(coord + vec3(0, 0, 0.7 * limit), resolution, index)
@@ -171,9 +177,9 @@ float shadow(vec3 viewPos, vec3 viewNormal/*, Scene scene*/)
     for (int i = 0; i < cShadowMapCount; ++i)
     {
         vec3 coord = (scene.viewToCascadeProj[i] * vec4(viewPos, 1.0)).xyz;
-        vec2 center = abs(coord.xy * 2.0 - 1.0);
-        float edge = max(center.x, center.y);
-        if (edge >= border || coord.z <= 0.0)
+        vec3 center = abs(coord * 2.0 - 1.0);
+        float edge = max(max(center.x, center.y), center.z);
+        if (edge >= border)
             continue;
         float shadow = cascadeShadow(viewPos, normal, NdotL, resolution, i);
         float blend = clamp((edge - border) * 10.0 + 1.0, 0.0, 1.0);

@@ -122,8 +122,9 @@ float omw_GetSunShadow(vec3 viewPos)
     {
         vec3 biased = viewPos + omw_Shadow.lightView.xyz * omw_Shadow.widths[i] / max(omw_Shadow.info.y, 1.0);
         vec3 coord = (omw_Shadow.viewToCascade[i] * vec4(biased, 1.0)).xyz;
-        if (coord.z > 0.0 && all(lessThan(abs(coord.xy - 0.5), vec2(0.499))))
-            return texture(omw_SamplerShadow, vec4(coord.xy, float(i), coord.z));
+        if (all(lessThan(abs(coord - 0.5), vec3(0.499))))
+            // The depth in the map is rounded to 16 bits
+            return texture(omw_SamplerShadow, vec4(coord.xy, float(i), coord.z + 0.5 / 65535.0));
     }
     return 1.0;
 }
