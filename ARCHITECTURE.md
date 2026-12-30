@@ -121,7 +121,7 @@ Models are drawn with `default/main.vert` and `default/main.frag`. Terrain, wate
 * New files have to be added to `files/shaders/CMakeLists.txt`.
 * The C++ code includes some of the files too, for example `lib/view/data.glsl` and `lib/sets.glsl`. That way both sides always have the same structs and numbers.
 * The depth is reversed, 1 is near and 0 is far.
-* Effects (`.omwfx`) are written for OpenGL, where images start at the bottom. `postchain` gives them the picture, the depth and the normals upside down and turns the result back.
+* Effects (`.omwfx`) are written for OpenGL, where images start at the bottom. `postchain` gives them the picture, the depth and the normals upside down and turns the result back. As in OpenMW, they only get colors from 0 to 1. What is brighter with HDR is added again at the end.
 * Like in Morrowind, light is calculated with the colors as they are in the textures. There is no conversion to linear colors.
 
 What is left of the old renderer

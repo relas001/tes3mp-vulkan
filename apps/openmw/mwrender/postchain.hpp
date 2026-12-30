@@ -46,8 +46,8 @@ namespace MWRender
     class PostChain
     {
     public:
-        // lights and shadowMap may be null. With hdr the scene has a floating point image, so the images between the
-        // effects need it too and the average brightness is always measured. An effect can also ask for it itself.
+        // lights and shadowMap may be null. With hdr the scene has a floating point image. The effects get its colours
+        // up to 1, see sOutputShader, and the average brightness is always measured.
         PostChain(vsg::ref_ptr<vsg::Context> context, const VFS::Manager& vfs,
             vsg::ref_ptr<const vsg::Options> imageOptions, const std::vector<std::string>& names,
             const fx::BuildOptions& options, vsg::ref_ptr<vsg::BufferInfo> lights,
@@ -186,6 +186,7 @@ namespace MWRender
         std::vector<std::unique_ptr<LoadedTechnique>> mTechniques;
         // Images from files are shared by all effects, a LUT can take 100 MB
         std::map<std::string, vsg::ref_ptr<vsg::ImageInfo>> mSharedImages;
+        const bool mHdr;
         VkFormat mPingPongFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
         vsg::ref_ptr<vsg::ImageView> mColor;

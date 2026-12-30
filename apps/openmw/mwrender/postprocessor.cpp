@@ -709,7 +709,7 @@ void main()
             VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, mDepth->image, depthRange);
         mScenePass->children[2] = vsg::PipelineBarrier::create(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
                 | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, colorToRead, depthToRead);
+            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, colorToRead, depthToRead);
 
         createMotionPass();
         createBloom();

@@ -291,8 +291,9 @@ namespace MWRender
                     vkCmdClearColorImage(commandBuffer, image->vk(commandBuffer.deviceID),
                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1, &range);
                 vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr,
-                    0, nullptr, static_cast<uint32_t>(toRead.size()), toRead.data());
+                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                        | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    0, 0, nullptr, 0, nullptr, static_cast<uint32_t>(toRead.size()), toRead.data());
             }
         };
 
@@ -431,8 +432,9 @@ void main()
                     vkCmdClearColorImage(commandBuffer, image->vk(commandBuffer.deviceID),
                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1, &range);
                 vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
-                    nullptr, static_cast<uint32_t>(toGeneral.size()), toGeneral.data());
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+                        | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    0, 0, nullptr, 0, nullptr, static_cast<uint32_t>(toGeneral.size()), toGeneral.data());
             }
         };
 
@@ -501,18 +503,36 @@ void main()
 }
 )glsl";
 
-        const char* const sOutputShader = R"glsl(#version 450
-
+        const char* const sOutputShader = R"glsl(
 layout(set = 0, binding = 0) uniform sampler2D image;
 
 layout(location = 0) out vec4 outColor;
+
+#ifdef HDR
+layout(set = 0, binding = 1) uniform sampler2D colorImage; // the frame before the effects
+#endif
 
 void main()
 {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     outColor = texelFetch(image, ivec2(pixel.x, textureSize(image, 0).y - 1 - pixel.y), 0);
+#ifdef HDR
+    // The effects have only seen the brightness up to 1, so the rest is added again. If an effect has made the place
+    // darker, the rest gets darker too.
+    vec3 rest = clamp(texelFetch(colorImage, pixel, 0).rgb - 1.0, 0.0, 1000.0);
+    outColor.rgb += rest * outColor.rgb;
+#endif
 }
 )glsl";
+
+        bool canDrawAndFilter(vsg::Context& context, VkFormat format)
+        {
+            VkFormatProperties properties;
+            vkGetPhysicalDeviceFormatProperties(*context.device->getPhysicalDevice(), format, &properties);
+            constexpr VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+                | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+            return (properties.optimalTilingFeatures & needed) == needed;
+        }
 
         // The dependencies are the same for all passes, so the passes are compatible and one pipeline fits all
         // variants
@@ -601,6 +621,7 @@ void main()
         : mContext(context)
         , mVFS(vfs)
         , mImageOptions(imageOptions)
+        , mHdr(hdr)
         , mLights(lights)
         , mShadowMap(shadowMap)
     {
@@ -655,11 +676,17 @@ void main()
         mCompiledPasses = nullptr;
         sCompiledPasses = std::move(compiled);
 
-        for (const auto& technique : mTechniques)
-            hdr = hdr || technique->technique.hdr;
-        mPingPongFormat = hdr ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;
+        // The images between the passes only take values from 0 to 1, as in OpenMW. Many effects rely on it: they add
+        // up more than that or divide by zero, and floating point images would hand it on to the next pass. HDR gets
+        // more bits, because the tonemapping can make dark places brighter.
+        mPingPongFormat = hdr && canDrawAndFilter(*mContext, VK_FORMAT_R16G16B16A16_UNORM)
+            ? VK_FORMAT_R16G16B16A16_UNORM
+            : VK_FORMAT_R8G8B8A8_UNORM;
 
-        mEyeAdaptationOn = hdr;
+        // An effect with "hdr = true" only wants to know the average brightness
+        mEyeAdaptationOn = hdr
+            || std::any_of(mTechniques.begin(), mTechniques.end(),
+                [](const auto& technique) { return technique->technique.hdr; });
         if (mEyeAdaptationOn)
             createLuminancePipelines();
 
@@ -1045,9 +1072,15 @@ void main()
         mInputParams = vsg::vec4Value::create(vsg::vec4(1.f, 1.f, 1.f, 2.f));
         mInputParams->properties.dataVariance = vsg::DYNAMIC_DATA;
 
-        mOutputLayout
-            = createLayout({ { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr } });
-        mOutputPipeline = createPipeline(mOutputLayout, sOutputShader, 1);
+        vsg::DescriptorSetLayoutBindings outputBindings{
+            { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr }
+        };
+        if (mHdr)
+            outputBindings.push_back(
+                { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr });
+        mOutputLayout = createLayout(outputBindings);
+        mOutputPipeline = createPipeline(
+            mOutputLayout, std::string("#version 450\n") + (mHdr ? "#define HDR\n" : "") + sOutputShader, 1);
     }
 
     void PostChain::createTurnedImages()
@@ -1057,7 +1090,7 @@ void main()
                 format, mExtent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
             return vsg::createImageView(*mContext, image, VK_IMAGE_ASPECT_COLOR_BIT);
         };
-        mTurnedColor = createView(mColor->image->format);
+        mTurnedColor = createView(mPingPongFormat);
         mTurnedDepth = createView(VK_FORMAT_R32_SFLOAT);
         vsg::ImageViews outputs{ mTurnedColor, mTurnedDepth };
         if (mUsesNormals)
@@ -1065,7 +1098,7 @@ void main()
             mNormals = createView(VK_FORMAT_A2B10G10R10_UNORM_PACK32);
             outputs.push_back(mNormals);
         }
-        mResult = createView(mPingPongFormat);
+        mResult = createView(mHdr ? mColor->image->format : mPingPongFormat);
 
         auto sampled = [this](vsg::ref_ptr<vsg::ImageView> view, uint32_t binding, VkImageLayout layout) {
             return vsg::DescriptorImage::create(vsg::ImageInfo::create(mNearestSampler, view, layout), binding, 0,
@@ -1084,12 +1117,17 @@ void main()
     // Turns the finished image back
     vsg::ref_ptr<vsg::Node> PostChain::createOutput(vsg::ref_ptr<vsg::ImageView> image)
     {
+        auto sampled = [this](vsg::ref_ptr<vsg::ImageView> view, uint32_t binding) {
+            return vsg::DescriptorImage::create(
+                vsg::ImageInfo::create(mNearestSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL), binding, 0,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+        };
+        vsg::Descriptors descriptors{ sampled(image, 0) };
+        if (mHdr)
+            descriptors.push_back(sampled(mColor, 1));
         auto commands = vsg::Commands::create();
         commands->children = { mOutputPipeline,
-            vsg::BindDescriptorSet::create(VK_PIPELINE_BIND_POINT_GRAPHICS, mOutputLayout, 0,
-                vsg::Descriptors{ vsg::DescriptorImage::create(
-                    vsg::ImageInfo::create(mNearestSampler, image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL), 0, 0,
-                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) }),
+            vsg::BindDescriptorSet::create(VK_PIPELINE_BIND_POINT_GRAPHICS, mOutputLayout, 0, descriptors),
             vsg::Draw::create(3, 1, 0, 0) };
         return createGraph({ mResult }, commands, false);
     }
@@ -1171,8 +1209,9 @@ void main()
         auto beforeAdapt = vsg::PipelineBarrier::create(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
             vsg::MemoryBarrier::create(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT));
+        // Some effects already read it in their vertex shader
         auto afterAdapt = vsg::PipelineBarrier::create(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
             vsg::MemoryBarrier::create(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT));
 
         auto commands = vsg::Commands::create();
