@@ -347,7 +347,7 @@ add_component_dir (vsgutil
     )
 
 add_component_dir (pipeline
-    builder options override graphics particle particledata terrain descriptorvalue layout sets bindings computebindings viewbindings viewdata material descriptorimagecache descriptorbuffercache lightgrid fogofwar worldoverlay
+    builder options override graphics particle particledata terrain descriptorvalue layout sets bindings computebindings viewbindings viewdata material descriptorimagecache descriptorbuffercache lightgrid fogofwar worldoverlay worldpipelines
     )
 
 add_component_dir (render

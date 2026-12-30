@@ -12,6 +12,7 @@
 #include <components/vsgutil/readshader.hpp>
 
 #include "layout.hpp"
+#include "worldpipelines.hpp"
 
 namespace Pipeline
 {
@@ -41,6 +42,7 @@ namespace Pipeline
             defines += "#define LAYER_INFO 1\n";
         vsg::ShaderStages shaders = { readShader("terrain/main.vert", defines, shaderOptions),
             readShader("terrain/main.frag", defines, shaderOptions) };
+        shaders[1]->specializationConstants = { { sWriteNormalsConstant, vsg::Value<VkBool32>::create(VK_FALSE) } };
 
         vsg::DescriptorSetLayoutBindings descriptorBindings{
             { Pipeline::Descriptors::BLENDMAP_BINDING, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
@@ -76,6 +78,6 @@ namespace Pipeline
             vsg::VertexInputState::create(), vsg::InputAssemblyState::create(), vsg::RasterizationState::create(), vsg::MultisampleState::create(),
             vsg::ColorBlendState::create(colorBlendAttachments), vsg::DepthStencilState::create() };
 
-        return vsg::BindGraphicsPipeline::create(vsg::GraphicsPipeline::create(pipelineLayout, shaders, pipelineStates));
+        return vsg::BindGraphicsPipeline::create(createWorldPipeline(pipelineLayout, shaders, pipelineStates));
     }
 }

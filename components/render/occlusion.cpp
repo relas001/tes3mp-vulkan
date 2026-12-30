@@ -24,6 +24,7 @@
 
 #include <components/pipeline/layout.hpp>
 #include <components/pipeline/sets.hpp>
+#include <components/pipeline/worldpipelines.hpp>
 #include <components/vsgutil/readshader.hpp>
 
 #include "condition.hpp"
@@ -213,7 +214,7 @@ namespace Render
         };
         const vsg::ShaderStages shaders{ vsgUtil::readShader("occlusion/box.vert", shaderOptions),
             vsgUtil::readShader("occlusion/box.frag", shaderOptions) };
-        return vsg::BindGraphicsPipeline::create(vsg::GraphicsPipeline::create(layout, shaders, states));
+        return vsg::BindGraphicsPipeline::create(Pipeline::createWorldPipeline(layout, shaders, states));
     }
 
     OcclusionTest::OcclusionTest(vsg::Device* device, vsg::ref_ptr<vsg::BindGraphicsPipeline> pipeline,

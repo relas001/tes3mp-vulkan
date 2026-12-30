@@ -29,6 +29,7 @@ layout(constant_id=START_UVSET_CONSTANTS+BUMP_UNIT) const int bumpUV=0;
 #include "lib/view/fog.glsl"
 #include "lib/view/shadow.glsl"
 #include "lib/view/dither.glsl"
+#include "lib/view/normals.glsl"
 #include "lib/object/object.glsl"
 #include "lib/material/alphatest.glsl"
 #include "lib/material/terms.glsl"
@@ -150,6 +151,9 @@ void main()
     normalTex = textureGrad(normalMap, mapUV, mapDuv1, mapDuv2);
 #endif
     viewNormal = perturbNormal(frame, normalTex.xyz);
+#endif
+#ifdef NORMAL
+    writeNormal(viewNormal);
 #endif
 
 #ifdef DIFFUSE_MAP

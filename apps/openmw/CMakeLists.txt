@@ -25,7 +25,7 @@ add_openmw_dir (mwrender
     preview
     map worldmap landmanager terrainstorage objectpaging objectreader postprocessor postchain gputimer staticbatches
     effect effects itemlight projectiles spellcastglow env
-    weather weatherdata precipitation rain fogmanager water ripples groundcover debugview bulletdebugdraw wireframe waterview watervisibility simplewater shadow
+    weather weatherdata precipitation rain fogmanager water ripples groundcover debugview bulletdebugdraw wireframe waterview watervisibility simplewater shadow normalsview
     )
 
 add_openmw_dir (mwinput

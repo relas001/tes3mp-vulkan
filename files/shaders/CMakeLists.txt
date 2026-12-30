@@ -44,6 +44,7 @@ set(SHADER_FILES
     lib/view/scene.glsl
     lib/view/cascades.glsl
     lib/view/fog.glsl
+    lib/view/normals.glsl
     lib/view/radialclip.glsl
     lib/view/dither.glsl
     lib/math/random.glsl

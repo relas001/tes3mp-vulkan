@@ -28,6 +28,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/fallback/fallback.hpp>
+#include <components/misc/debugswitch.hpp>
 #include <components/render/attachmentformat.hpp>
 #include <components/render/depth.hpp>
 #include <components/render/renderpass.hpp>
@@ -153,11 +154,15 @@ void main()
 }
 )glsl";
 
+        constexpr VkFormat sNormalsFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+        bool sNormalsSupported = false;
+
         // Must stay compatible with the render pass of the window, dependencies included, so that the pipelines of
         // the world fit both. That's why the images are synchronized with barriers around the pass. Nothing reads the
-        // depth afterwards if the pass draws into the window.
+        // depth afterwards if the pass draws into the window. With normals it isn't compatible, and the world has
+        // pipelines of its own.
         vsg::ref_ptr<vsg::RenderPass> createScenePass(vsg::Device* device, VkSampleCountFlagBits samples,
-            VkFormat colorFormat, VkImageLayout finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VkFormat colorFormat, bool normals, VkImageLayout finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             VkAttachmentStoreOp storeDepth = VK_ATTACHMENT_STORE_OP_STORE)
         {
             const VkFormat depthFormat = Render::compatibleDepthFormat;
@@ -172,6 +177,12 @@ void main()
                         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) };
                 subpass.colorAttachments = { { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } };
                 subpass.depthStencilAttachments = { { 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL } };
+                if (normals)
+                {
+                    attachments.push_back(attachment(sNormalsFormat, samples, VK_ATTACHMENT_LOAD_OP_CLEAR,
+                        VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+                    subpass.colorAttachments.push_back({ 2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL });
+                }
             }
             else
             {
@@ -190,6 +201,15 @@ void main()
                 subpass.depthStencilResolveAttachments = { { 3, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL } };
                 subpass.depthResolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
                 subpass.stencilResolveMode = VK_RESOLVE_MODE_NONE;
+                if (normals)
+                {
+                    attachments.push_back(attachment(sNormalsFormat, samples, VK_ATTACHMENT_LOAD_OP_CLEAR,
+                        VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+                    attachments.push_back(attachment(sNormalsFormat, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                        VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+                    subpass.colorAttachments.push_back({ 4, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL });
+                    subpass.resolveAttachments.push_back({ 5, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL });
+                }
             }
 
             return vsg::RenderPass::create(
@@ -284,7 +304,7 @@ void main()
         mHdr = Settings::Manager::getBool("hdr", "Post Processing");
         if (mHdr)
             Log(Debug::Info) << "Post processing: HDR scene (RGBA16F), tonemapping in the output pass";
-        mRenderPass = createScenePass(mContext->device, samples, Render::sceneColorFormat);
+        mRenderPass = createScenePass(mContext->device, samples, Render::sceneColorFormat, false);
         mSceneGraph = Render::SplitRenderGraph::create();
         // The view of the world sets the viewport
         mSceneGraph->viewportStateHint = vsg::STATIC_VIEWPORTSTATE;
@@ -658,6 +678,27 @@ void main()
         createOutputSets();
     }
 
+    void PostProcessor::setNormalsSupported(bool supported)
+    {
+        sNormalsSupported = supported && !Misc::isSwitchedOff("normals");
+    }
+
+    bool PostProcessor::normalsWanted() const
+    {
+        return sNormalsSupported && mChain && mChain->usesNormals();
+    }
+
+    void PostProcessor::setDrawsNormals(bool enabled)
+    {
+        if (enabled == mDrawsNormals)
+            return;
+        // The frames in flight still use the old images
+        vkDeviceWaitIdle(mContext->device->vk());
+        mDrawsNormals = enabled;
+        mRenderPass = createScenePass(mContext->device, mSamples, Render::sceneColorFormat, enabled);
+        createTargets();
+    }
+
     void PostProcessor::createTargets()
     {
         const VkExtent2D extent = mExtent;
@@ -687,29 +728,45 @@ void main()
                 depthFormat, extent, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));
             attachments = { multisampleColor, mColor, multisampleDepth, mDepth };
         }
-        mSceneGraph->framebuffer = vsg::Framebuffer::create(mRenderPass, attachments, extent.width, extent.height, 1);
-        mSceneGraph->renderArea = { { 0, 0 }, extent };
         if (const auto& windowGraph = mSceneTarget->windowGraph)
         {
             windowGraph->attachments = attachments;
             windowGraph->framebuffers.clear();
         }
+        // See createScenePass
+        mNormals = {};
+        if (mDrawsNormals)
+        {
+            if (mSamples != VK_SAMPLE_COUNT_1_BIT)
+                attachments.push_back(view(
+                    vsgUtil::createImage(sNormalsFormat, extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, mSamples)));
+            mNormals = view(vsgUtil::createImage(
+                sNormalsFormat, extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));
+            attachments.push_back(mNormals);
+        }
+        mSceneGraph->framebuffer = vsg::Framebuffer::create(mRenderPass, attachments, extent.width, extent.height, 1);
+        mSceneGraph->renderArea = { { 0, 0 }, extent };
         applyClearValues();
 
-        // Make the resolved color and depth readable for the shaders
+        // Make the resolved images readable for the shaders
         const VkImageSubresourceRange colorRange{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
         const VkImageSubresourceRange depthRange{ VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
-        auto colorToRead = vsg::ImageMemoryBarrier::create(VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_QUEUE_FAMILY_IGNORED,
-            VK_QUEUE_FAMILY_IGNORED, mColor->image, colorRange);
+        auto colorToRead = [&colorRange](vsg::ref_ptr<vsg::ImageView> color) {
+            return vsg::ImageMemoryBarrier::create(VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, color->image, colorRange);
+        };
         // The resolve writes depth in the color output stage, without MSAA it's written in the depth test stages
         auto depthToRead = vsg::ImageMemoryBarrier::create(
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
             VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
             VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, mDepth->image, depthRange);
-        mScenePass->children[2] = vsg::PipelineBarrier::create(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+        auto afterScene = vsg::PipelineBarrier::create(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
                 | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, colorToRead, depthToRead);
+            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, colorToRead(mColor), depthToRead);
+        if (mNormals)
+            afterScene->add(colorToRead(mNormals));
+        mScenePass->children[2] = afterScene;
 
         createMotionPass();
         createBloom();
@@ -783,7 +840,7 @@ void main()
         {
             mChain->setMotion(mMotionActive ? mMotion : vsg::ref_ptr<vsg::ImageView>());
             // Before the output sets, because it creates the image with the average brightness anew
-            mChain->setInputs(mColor, mDepth, mExtent);
+            mChain->setInputs(mColor, mDepth, mNormals, mExtent);
         }
         std::vector<vsg::ref_ptr<vsg::ImageView>> images{ mColor };
         if (mChain)
@@ -1014,7 +1071,7 @@ void main()
 
         auto graph = WindowSceneGraph::create();
         graph->window = windowGraph->window;
-        graph->renderPass = createScenePass(mContext->device, mSamples, Render::sceneColorFormat, presentLayout,
+        graph->renderPass = createScenePass(mContext->device, mSamples, Render::sceneColorFormat, false, presentLayout,
             VK_ATTACHMENT_STORE_OP_DONT_CARE);
         graph->windowResizeHandler = nullptr;
         graph->viewportStateHint = mSceneGraph->viewportStateHint;
@@ -1335,6 +1392,8 @@ void main()
         {
             if (attachments[i].format == Render::compatibleDepthFormat)
                 mSceneGraph->clearValues[i].depthStencil = { Render::farDepth, 0 };
+            else if (attachments[i].format == sNormalsFormat)
+                mSceneGraph->clearValues[i].color = { { 0.5f, 0.5f, 1.f, 1.f } }; // the sky faces the camera
             else
                 mSceneGraph->clearValues[i].color = mClearColor;
         }

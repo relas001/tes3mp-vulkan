@@ -114,6 +114,7 @@ namespace MWRender
     class Groundcover;
     class DebugView;
     class DebugDrawer;
+    class NormalsView;
     class Shadow;
     class Map;
     class WorldMap;
@@ -347,6 +348,8 @@ namespace MWRender
         vsg::ref_ptr<vsg::Group> mIntersectorScene;
         vsg::ref_ptr<vsg::Switch> mPlayerGroup;
         vsg::ref_ptr<vsg::View> mView;
+        std::unique_ptr<NormalsView> mNormalsView; // with post processing
+        void updateNormals();
         std::unique_ptr<Shadow> mShadow;
         std::unique_ptr<View::LightGrid> mLightGrid;
         std::unique_ptr<View::Scene> mSceneData;

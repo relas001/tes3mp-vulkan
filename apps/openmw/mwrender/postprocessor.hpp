@@ -169,6 +169,15 @@ namespace MWRender
         // recorded. Needs compileOutput() afterwards.
         void reloadChain();
 
+        // Some effects read the normals of the world (pass_normals). They are drawn together with the world then, into a
+        // second image. The view of the world needs pipelines for that, see RenderManager::updateNormals().
+        bool normalsWanted() const;
+        bool drawsNormals() const { return mDrawsNormals; }
+        // Waits for the GPU, may only be called before the frame is recorded. Needs compileOutput() afterwards.
+        void setDrawsNormals(bool enabled);
+        // It's an optional feature of the device. Without it the effects get normals calculated from the depth.
+        static void setNormalsSupported(bool supported);
+
         void setClearColor(const VkClearColorValue& color);
 
         // These are applied in the output pass and may only be changed before the frame is recorded
@@ -241,6 +250,8 @@ namespace MWRender
         vsg::ref_ptr<OutputPass> mOutputPass;
         vsg::ref_ptr<vsg::ImageView> mColor; // resolved color of the world
         vsg::ref_ptr<vsg::ImageView> mDepth; // resolved depth, reversed
+        vsg::ref_ptr<vsg::ImageView> mNormals; // resolved normals, null if they aren't drawn
+        bool mDrawsNormals = false;
 
         vsg::ref_ptr<vsg::Sampler> mSampler;
         // OutputParams in tonemap.glsl. [0]: gamma, contrast, sharpness, tonemapped. [1]: exposure, tonemapper, eye adaptation

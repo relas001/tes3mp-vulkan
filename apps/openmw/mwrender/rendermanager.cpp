@@ -106,6 +106,7 @@
 #include "latelatch.hpp"
 #include "map.hpp"
 #include "mask.hpp"
+#include "normalsview.hpp"
 #include "objectpaging.hpp"
 #include "panorama.hpp"
 #include "player.hpp"
@@ -764,7 +765,11 @@ namespace MWRender
         if (firstCascadeFramebuffer)
             mCompileContext->compileManager->add(*firstCascadeFramebuffer, firstCascadeView);
         if (sPostProcessor)
+        {
+            mNormalsView = std::make_unique<NormalsView>(mView, mCompileContext);
+            updateNormals();
             sPostProcessor->compileOutput(*mRenderGraph->window);
+        }
 
         // The context above has created its textures before there was a transfer task, hand them over now
         if (auto device = mEngine.getOrCreateDevice())
@@ -997,6 +1002,31 @@ namespace MWRender
         }
     }
 
+    // The normals of the world are only drawn if an effect reads them. Has to be called in the main thread after the effects
+    // have changed, and nothing else may be compiled meanwhile.
+    void RenderManager::updateNormals()
+    {
+        const bool wanted = sPostProcessor->normalsWanted();
+        if (wanted == sPostProcessor->drawsNormals())
+            return;
+        vsgUtil::beforeSceneChange("normals");
+        // Compiles the pipelines again that it changes, so they have to exist
+        const bool wireframe = mWireframe;
+        if (wireframe)
+            toggleRenderMode(Render_Wireframe);
+        sPostProcessor->setDrawsNormals(wanted);
+        if (!wanted)
+            mNormalsView->disable();
+        else if (!mNormalsView->enable(*sPostProcessor->sceneFramebuffer()))
+        {
+            Log(Debug::Error) << "Error: failed to compile the pipelines for the normals, the effects get calculated ones";
+            PostProcessor::setNormalsSupported(false);
+            sPostProcessor->setDrawsNormals(false);
+        }
+        if (wireframe)
+            toggleRenderMode(Render_Wireframe);
+    }
+
     bool RenderManager::toggleRenderMode(RenderMode mode)
     {
         switch (mode)
@@ -1007,12 +1037,18 @@ namespace MWRender
             case Render_ActorsPaths:
                 return mDebugView->toggle(mode);
             case Render_Wireframe:
+            {
                 mWireframe = !mWireframe;
                 vsgUtil::beforeSceneChange("wireframe");
-                if (!setWireframe(
-                        mWireframe, *mView, *mSceneRoot, *mResourceSystem->builder->graphics, *mCompileContext))
+                const Pipeline::Graphics& graphics = *mResourceSystem->builder->graphics;
+                bool compiled = setWireframe(mWireframe, *mView, *mSceneRoot, graphics, *mCompileContext);
+                if (mNormalsView)
+                    compiled = setWireframe(mWireframe, mNormalsView->view(), *mSceneRoot, graphics, *mCompileContext)
+                        && compiled;
+                if (!compiled)
                     Log(Debug::Error) << "Error: failed to compile the pipelines of the wireframe mode";
                 return mWireframe;
+            }
             default:
                 break;
         }
@@ -1408,6 +1444,7 @@ namespace MWRender
             {
                 sPostChainReload = false;
                 sPostProcessor->reloadChain();
+                updateNormals();
                 sPostProcessor->compileOutput(*mRenderGraph->window);
                 const bool effectShadows = mShadow->shadow && !mShadow->surfaceShadows() && sPostProcessor->shadowWanted();
                 if (mShadow->shadow && !mShadow->surfaceShadows() && effectShadows != sShadowForEffects)

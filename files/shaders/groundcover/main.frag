@@ -11,6 +11,7 @@ layout(constant_id=20) const int coverageSamples=1;
 #include "lib/view/scene.glsl"
 #include "lib/view/fog.glsl"
 #include "lib/view/shadow.glsl"
+#include "lib/view/normals.glsl"
 #include "lib/material/alphatest.glsl"
 #ifdef NORMAL_MAP
 #include "lib/material/normalmap.glsl"
@@ -58,8 +59,10 @@ void main()
         : viewPosToScreenCoord(frag_in.viewPos, scene.projection);
     vec3 lighting = limitLight(scene.ambient.xyz + pointLightDiffuse(screenCoord, mapNormal, frag_in.viewPos)
         + scene.lightDiffuse.xyz * surfaceLambert(scene.lightViewPos.xyz, mapNormal, frag_in.viewPos) * shadowing);
+    writeNormal(mapNormal);
 #else
     vec3 lighting = frag_in.lighting + frag_in.sunLight * shadowing;
+    writeNormal(viewNormal);
 #endif
     outColor.xyz = applyFog(outColor.xyz * lighting, fogDepth(frag_in.viewPos));
     outColor.a = 1.0;

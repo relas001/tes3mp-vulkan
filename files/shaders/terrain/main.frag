@@ -3,6 +3,7 @@ const int colorMode = 2;
 #include "lib/view/scene.glsl"
 #include "lib/view/fog.glsl"
 #include "lib/view/shadow.glsl"
+#include "lib/view/normals.glsl"
 #include "lib/light/directional.glsl"
 #include "lib/material/terms.glsl"
 #include "bindings.glsl"
@@ -140,6 +141,8 @@ void main()
     for (int i=0; i<4; ++i)
         outColor.xyz += texture(diffuseMaps[0], vec3(diffuseTexCoord, textures[i]), scene.lodBias).xyz * blendCoeffs[i];
 #endif
+
+    writeNormal(viewNormal);
 
 #ifdef FRAGMENT_LIGHTING
     vec2 lightScreenCoord = scene.resolution.x > 0.0 && scene.resolution.y > 0.0 ? gl_FragCoord.xy / scene.resolution

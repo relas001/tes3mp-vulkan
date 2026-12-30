@@ -76,6 +76,7 @@
 
 #include "mwrender/bin.hpp"
 #include "mwrender/objectpaging.hpp"
+#include "mwrender/postprocessor.hpp"
 #include "mwrender/rendermanager.hpp"
 #include "mwrender/staticbatches.hpp"
 #include "mwrender/watervisibility.hpp"
@@ -827,6 +828,8 @@ void OMW::Engine::createWindow(Settings::Manager& settings)
         requested.shaderStorageImageExtendedFormats = supported.shaderStorageImageExtendedFormats; // map fog
         // Occlusion culling and the visible parts of the water
         requested.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
+        requested.independentBlend = supported.independentBlend; // normals of the world for the effects
+        MWRender::PostProcessor::setNormalsSupported(supported.independentBlend);
         Resource::ShaderSettings::sClipDistance = supported.shaderClipDistance;
 
         // Lets several threads record the objects, see MWRender::StaticBatches

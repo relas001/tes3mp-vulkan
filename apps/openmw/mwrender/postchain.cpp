@@ -530,6 +530,10 @@ float depthAt(ivec2 pixel)
     return texelFetch(depthImage, ivec2(pixel.x, textureSize(depthImage, 0).y - 1 - pixel.y), 0).r;
 }
 
+#ifdef DRAWN_NORMALS
+layout(set = 0, binding = 3) uniform sampler2D normalImage;
+#endif
+
 #ifdef NORMALS
 layout(location = 2) out vec4 outNormal;
 
@@ -541,8 +545,8 @@ vec3 positionAt(ivec2 pixel)
     return vec3(ndc * params.xy, -1.0) * distance;
 }
 
-// The world is drawn without an image for normals, so they come from the depth. At an edge, the neighbour that is
-// nearer in depth belongs to the same surface.
+// Only if the world is drawn without normals. At an edge, the neighbour that is nearer in depth belongs to the same
+// surface.
 vec3 normalAt(ivec2 pixel)
 {
     ivec2 last = textureSize(depthImage, 0) - 1;
@@ -562,7 +566,9 @@ void main()
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     outColor = vec4(texelFetch(colorImage, ivec2(pixel.x, textureSize(colorImage, 0).y - 1 - pixel.y), 0).rgb, 1.0);
     outDepth = depthAt(pixel);
-#ifdef NORMALS
+#ifdef DRAWN_NORMALS
+    outNormal = texelFetch(normalImage, ivec2(pixel.x, textureSize(normalImage, 0).y - 1 - pixel.y), 0);
+#elif defined(NORMALS)
     outNormal = vec4((outDepth > 0.0 ? normalAt(pixel) : vec3(0.0, 0.0, 1.0)) * 0.5 + 0.5, 1.0);
 #endif
 }
@@ -589,6 +595,28 @@ void main()
 #endif
 }
 )glsl";
+
+        // For the first and the last pass
+        vsg::ref_ptr<vsg::BindGraphicsPipeline> createTurnPipeline(
+            vsg::ref_ptr<vsg::PipelineLayout> layout, const std::string& shader, size_t images)
+        {
+            auto rasterization = vsg::RasterizationState::create();
+            rasterization->cullMode = VK_CULL_MODE_NONE;
+            auto depthStencil = vsg::DepthStencilState::create();
+            depthStencil->depthTestEnable = VK_FALSE;
+            depthStencil->depthWriteEnable = VK_FALSE;
+            VkPipelineColorBlendAttachmentState attachment = {};
+            attachment.colorWriteMask
+                = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+            return vsg::BindGraphicsPipeline::create(vsg::GraphicsPipeline::create(layout,
+                vsg::ShaderStages{
+                    vsg::ShaderStage::create(VK_SHADER_STAGE_VERTEX_BIT, "main", std::string(sTriangleShader)),
+                    vsg::ShaderStage::create(VK_SHADER_STAGE_FRAGMENT_BIT, "main", shader) },
+                vsg::GraphicsPipelineStates{ vsg::VertexInputState::create(), vsg::InputAssemblyState::create(),
+                    rasterization, vsg::MultisampleState::create(),
+                    vsg::ColorBlendState::create(vsg::ColorBlendState::ColorBlendAttachments(images, attachment)),
+                    depthStencil }));
+        }
 
         bool canDrawAndFilter(vsg::Context& context, VkFormat format)
         {
@@ -1057,11 +1085,19 @@ void main()
         return mPingPong[index];
     }
 
-    void PostChain::setInputs(
-        vsg::ref_ptr<vsg::ImageView> color, vsg::ref_ptr<vsg::ImageView> depth, const VkExtent2D& extent)
+    void PostChain::setInputs(vsg::ref_ptr<vsg::ImageView> color, vsg::ref_ptr<vsg::ImageView> depth,
+        vsg::ref_ptr<vsg::ImageView> normals, const VkExtent2D& extent)
     {
+        if (!mInputPipeline || normals.valid() != mDrawnNormals.valid())
+        {
+            std::string shader = "#version 450\n";
+            if (mUsesNormals)
+                shader += normals ? "#define NORMALS\n#define DRAWN_NORMALS\n" : "#define NORMALS\n";
+            mInputPipeline = createTurnPipeline(mInputLayout, shader + sInputShader, mUsesNormals ? 3 : 2);
+        }
         mColor = color;
         mDepth = depth;
+        mDrawnNormals = normals;
         mExtent = extent;
         mPingPong.clear();
 
@@ -1130,30 +1166,11 @@ void main()
             return vsg::PipelineLayout::create(vsg::DescriptorSetLayouts{ vsg::DescriptorSetLayout::create(bindings) },
                 vsg::PushConstantRanges{ { VK_SHADER_STAGE_VERTEX_BIT, 0, 128 } });
         };
-        auto createPipeline = [](vsg::ref_ptr<vsg::PipelineLayout> layout, const std::string& shader, size_t images) {
-            auto rasterization = vsg::RasterizationState::create();
-            rasterization->cullMode = VK_CULL_MODE_NONE;
-            auto depthStencil = vsg::DepthStencilState::create();
-            depthStencil->depthTestEnable = VK_FALSE;
-            depthStencil->depthWriteEnable = VK_FALSE;
-            VkPipelineColorBlendAttachmentState attachment = {};
-            attachment.colorWriteMask
-                = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-            return vsg::BindGraphicsPipeline::create(vsg::GraphicsPipeline::create(layout,
-                vsg::ShaderStages{
-                    vsg::ShaderStage::create(VK_SHADER_STAGE_VERTEX_BIT, "main", std::string(sTriangleShader)),
-                    vsg::ShaderStage::create(VK_SHADER_STAGE_FRAGMENT_BIT, "main", shader) },
-                vsg::GraphicsPipelineStates{ vsg::VertexInputState::create(), vsg::InputAssemblyState::create(),
-                    rasterization, vsg::MultisampleState::create(),
-                    vsg::ColorBlendState::create(vsg::ColorBlendState::ColorBlendAttachments(images, attachment)),
-                    depthStencil }));
-        };
 
         mInputLayout = createLayout({ { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
             { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
-            { 2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr } });
-        mInputPipeline = createPipeline(mInputLayout,
-            std::string("#version 450\n") + (mUsesNormals ? "#define NORMALS\n" : "") + sInputShader, mUsesNormals ? 3 : 2);
+            { 2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
+            { 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr } });
         mInputParams = vsg::vec4Value::create(vsg::vec4(1.f, 1.f, 1.f, 2.f));
         mInputParams->properties.dataVariance = vsg::DYNAMIC_DATA;
 
@@ -1164,7 +1181,7 @@ void main()
             outputBindings.push_back(
                 { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr });
         mOutputLayout = createLayout(outputBindings);
-        mOutputPipeline = createPipeline(
+        mOutputPipeline = createTurnPipeline(
             mOutputLayout, std::string("#version 450\n") + (mHdr ? "#define HDR\n" : "") + sOutputShader, 1);
     }
 
@@ -1180,8 +1197,8 @@ void main()
         vsg::ImageViews outputs{ mTurnedColor, mTurnedDepth };
         if (mUsesNormals)
         {
-            mNormals = createView(VK_FORMAT_A2B10G10R10_UNORM_PACK32);
-            outputs.push_back(mNormals);
+            mTurnedNormals = createView(VK_FORMAT_A2B10G10R10_UNORM_PACK32);
+            outputs.push_back(mTurnedNormals);
         }
         mResult = createView(mHdr ? mColor->image->format : mPingPongFormat);
 
@@ -1194,7 +1211,9 @@ void main()
             vsg::BindDescriptorSet::create(VK_PIPELINE_BIND_POINT_GRAPHICS, mInputLayout, 0,
                 vsg::Descriptors{ sampled(mColor, 0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL),
                     sampled(mDepth, 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL),
-                    vsg::DescriptorBuffer::create(mInputParams, 2, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) }),
+                    vsg::DescriptorBuffer::create(mInputParams, 2, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER),
+                    // Without normals any image will do, the shader doesn't read it
+                    sampled(mDrawnNormals ? mDrawnNormals : mColor, 3, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) }),
             vsg::Draw::create(3, 1, 0, 0) };
         mInputNode = createGraph(outputs, commands, false);
     }
@@ -1429,8 +1448,8 @@ void main()
             else if (resource.name == "omw_SamplerMotion")
                 info = mMotion ? vsg::ImageInfo::create(mNearestSampler, mMotion, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
                                : mBlack;
-            else if (resource.name == "omw_SamplerNormals" && mNormals)
-                info = vsg::ImageInfo::create(mLinearSampler, mNormals, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            else if (resource.name == "omw_SamplerNormals" && mTurnedNormals)
+                info = vsg::ImageInfo::create(mLinearSampler, mTurnedNormals, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             else if (resource.name == "omw_SamplerNormals" || resource.name == "omw_SamplerDistortion")
                 info = mBlack;
             else if (resource.name == "omw_SamplerShadow")

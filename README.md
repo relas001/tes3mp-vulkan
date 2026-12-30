@@ -77,6 +77,8 @@ Effects
 
 Put .omwfx files into a folder named `Shaders` in your Data Files, and textures that belong to them where their readme says. Then turn them on in the settings window, Video > Shaders. Effects are applied in the order in which you turn them on. Effects for OpenMW 0.48 should work. If one doesn't, the reason is in the log.
 
+Some effects draw the water themselves and ask you to change `compatibility/water.frag`. Here the file is `resources/shaders/water/main.frag`: add the line `outColor = vec4(0.0);` below the last line with `applyFog`. Turn on the water shader and turn off refraction in the settings window.
+
 What doesn't work yet
 ---------------------
 
@@ -95,7 +97,7 @@ Most other problems with the picture come from an old driver, so install the new
 | Variable | What it does |
 |----------|--------------|
 | `TES3MP_VALIDATE=1` | Writes the messages of the Vulkan validation layers to the log. They have to be installed. |
-| `TES3MP_OFF=sky,water` | Leaves out parts of the picture: `sky`, `terrain`, `objects`, `actors`, `player`, `water`. Other names turn off a technique: `staticbatches`, `lightgrid`, `lateworld`, `latelatch`, `framequeue`, `reflex`, `watertest`, `occlusion`. |
+| `TES3MP_OFF=sky,water` | Leaves out parts of the picture: `sky`, `terrain`, `objects`, `actors`, `player`, `water`. Other names turn off a technique: `staticbatches`, `lightgrid`, `lateworld`, `latelatch`, `framequeue`, `reflex`, `watertest`, `occlusion`, `normals`. |
 | `TES3MP_GPU_TIMING=1` | Writes to the log how long the graphics card needs for each part of the frame |
 
 F3 and F4 show statistics on the screen, F12 takes a screenshot.

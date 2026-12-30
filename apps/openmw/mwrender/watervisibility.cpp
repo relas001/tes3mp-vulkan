@@ -26,6 +26,7 @@
 
 #include <components/pipeline/layout.hpp>
 #include <components/pipeline/sets.hpp>
+#include <components/pipeline/worldpipelines.hpp>
 #include <components/render/condition.hpp>
 #include <components/view/barriers.hpp>
 #include <components/vsgutil/readshader.hpp>
@@ -49,7 +50,7 @@ namespace MWRender
                 vsg::ColorBlendState::create(
                     vsg::ColorBlendState::ColorBlendAttachments{ VkPipelineColorBlendAttachmentState{} }),
                 vsg::MultisampleState::create(), depthStencil };
-            return vsg::BindGraphicsPipeline::create(vsg::GraphicsPipeline::create(layout, shaders, states));
+            return vsg::BindGraphicsPipeline::create(Pipeline::createWorldPipeline(layout, shaders, states));
         }
 
         vsg::ref_ptr<vsg::PipelineBarrier> memoryBarrier(VkPipelineStageFlags fromStages, VkAccessFlags fromAccess,

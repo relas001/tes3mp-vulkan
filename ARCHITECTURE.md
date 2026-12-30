@@ -42,7 +42,7 @@ Files without a folder are in `apps/openmw/mwrender`.
 | Terrain | `terrainstorage`, `components/terrainvsg`, `files/shaders/terrain` |
 | Distant buildings, grass | `objectpaging`, `groundcover` |
 | Leaving out what is hidden | `components/render/occlusion`, `files/shaders/occlusion` |
-| Post processing | `postprocessor`, `postchain`, `components/fx`, `files/shaders/postprocess` |
+| Post processing | `postprocessor`, `postchain`, `normalsview`, `components/fx`, `files/shaders/postprocess` |
 | Local map, world map, the character in the inventory | `map`, `worldmap`, `preview` |
 | Camera | `camera`, `viewovershoulder`, `latelatch` |
 | Drawing of the windows | `components/vsgadapters/mygui` |
@@ -122,6 +122,7 @@ Models are drawn with `default/main.vert` and `default/main.frag`. Terrain, wate
 * The C++ code includes some of the files too, for example `lib/view/data.glsl` and `lib/sets.glsl`. That way both sides always have the same structs and numbers.
 * The depth is reversed, 1 is near and 0 is far.
 * Effects (`.omwfx`) are written for OpenGL, where images start at the bottom. `postchain` gives them the picture, the depth and the normals upside down and turns the result back. As in OpenMW, they only get colors from 0 to 1. What is brighter with HDR is added again at the end.
+* Some effects need the normals of the surfaces (`pass_normals`). The world is then drawn into two images, see `lib/view/normals.glsl`. This takes a second version of every pipeline of the world. `NormalsView` compiles them when such an effect is turned on, so pipelines that draw into the pass of the world have to be created with `Pipeline::createWorldPipeline()`.
 * Like in Morrowind, light is calculated with the colors as they are in the textures. There is no conversion to linear colors.
 
 What is left of the old renderer

@@ -41,7 +41,7 @@ namespace MWRender
     // Effects can be disabled inside, outside, under water or above it. So the chain is built in four variants, and
     // update() only switches between them: descriptor sets must not be rebuilt while a frame is being recorded.
     // Pipelines, images and buffers are shared by all variants.
-    // Normals (pass_normals) are calculated from the depth.
+    // The normals (pass_normals) are drawn together with the world, see NormalsView.
     // Not supported: distortion, compute passes, sampler_1d. Files for sampler_3d have to be uncompressed DDS. What
     // can't be loaded is reported in the log.
     class PostChain
@@ -61,8 +61,10 @@ namespace MWRender
         // Goes between the pass of the world and the graph of the window
         vsg::ref_ptr<vsg::Node> node() const { return mNode; }
 
-        // The images of the world were created anew, build everything that depends on them
-        void setInputs(vsg::ref_ptr<vsg::ImageView> color, vsg::ref_ptr<vsg::ImageView> depth, const VkExtent2D& extent);
+        // The images of the world were created anew, build everything that depends on them. normals may be null, then they
+        // are calculated from the depth. That can't show the waves of the water and other things without a depth.
+        void setInputs(vsg::ref_ptr<vsg::ImageView> color, vsg::ref_ptr<vsg::ImageView> depth,
+            vsg::ref_ptr<vsg::ImageView> normals, const VkExtent2D& extent);
         // Motion vectors for omw_SamplerMotion, has to be set before setInputs()
         void setMotion(vsg::ref_ptr<vsg::ImageView> motion) { mMotion = motion; }
 
@@ -85,6 +87,9 @@ namespace MWRender
         bool jitterWanted() const { return mVariant >= 0 && mVariants[static_cast<size_t>(mVariant)].jitter; }
         // The same for the whole chain, the effects get motion vectors then
         bool usesJitter() const;
+
+        // An effect reads the normals of the world, also about the whole chain
+        bool usesNormals() const { return mUsesNormals; }
 
         // An effect reads the shadow map. This is about the whole chain and not the active variant, otherwise the
         // shadow scene would be rebuilt every time the player dives.
@@ -163,7 +168,7 @@ namespace MWRender
         vsg::ref_ptr<vsg::BindGraphicsPipeline> mOutputPipeline;
         vsg::ref_ptr<vsg::ImageView> mTurnedColor;
         vsg::ref_ptr<vsg::ImageView> mTurnedDepth;
-        vsg::ref_ptr<vsg::ImageView> mNormals; // only if an effect reads them
+        vsg::ref_ptr<vsg::ImageView> mTurnedNormals; // only if an effect reads them
         vsg::ref_ptr<vsg::ImageView> mResult;
         bool mUsesNormals = false;
 
@@ -197,6 +202,7 @@ namespace MWRender
 
         vsg::ref_ptr<vsg::ImageView> mColor;
         vsg::ref_ptr<vsg::ImageView> mDepth;
+        vsg::ref_ptr<vsg::ImageView> mDrawnNormals;
         vsg::ref_ptr<vsg::ImageView> mMotion;
         VkExtent2D mExtent{};
         std::vector<vsg::ref_ptr<vsg::ImageView>> mPingPong;

@@ -5,6 +5,7 @@
 #include "lib/view/screencoord.glsl"
 #include "lib/view/shadow.glsl"
 #include "lib/view/fog.glsl"
+#include "lib/view/normals.glsl"
 #include "lib/light/pointdiffuse.glsl"
 #include "lib/light/limit.glsl"
 
@@ -206,6 +207,7 @@ void main()
     vec3 normal = (normal0 * bigWaves.x + normal1 * bigWaves.y + normal2 * midWaves.x +
                    normal3 * midWaves.y + normal4 * smallWaves.x + normal5 * smallWaves.y + rippleAdd);
     normal = normalize(vec3(-normal.x * bump, -normal.y * bump, normal.z));
+    writeNormal(normalize((vec4(normal, 0.0) * scene.invView).xyz));
 
     vec3 lVec = normalize((scene.invView * vec4(scene.lightViewPos.xyz, 0.0)).xyz);
     // also relative to the center of the cell

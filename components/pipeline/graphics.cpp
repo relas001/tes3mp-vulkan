@@ -16,6 +16,7 @@
 
 #include "bindings.hpp"
 #include "layout.hpp"
+#include "worldpipelines.hpp"
 
 namespace Pipeline
 {
@@ -67,6 +68,17 @@ namespace Pipeline
         {
             static const bool enabled = Settings::Manager::getBool("adjust coverage for alpha test", "Shaders");
             return enabled && (key.alphaTestMode == 4 || key.alphaTestMode == 6) && coverageCandidate(key);
+        }
+
+        // The normals for the effects belong to the surface that the depth belongs to. Without refraction the water has
+        // no depth, but effects that draw water of their own need its waves, so it writes them as in OpenMW.
+        bool writesNormals(const Options& key)
+        {
+            if (key.shader.path == "water")
+                return key.shader.hasMode(Mode::BUMP_MAP);
+            const bool surface = key.shader.path == "groundcover"
+                || (defaultShader(key) && key.shader.hasMode(Mode::NORMAL) && !key.shader.hasMode(Mode::PARTICLE));
+            return surface && key.depthWrite && key.colorWrite;
         }
     }
 
@@ -228,6 +240,8 @@ namespace Pipeline
             fragmentSpecConstants.emplace(sOpaqueAlphaConstant, vsg::Value<VkBool32>::create(VK_TRUE));
         if (key.blend && key.depthWrite && key.srcBlendFactor == VK_BLEND_FACTOR_SRC_ALPHA && defaultShader(key))
             fragmentSpecConstants.emplace(sBlendedDepthConstant, vsg::Value<VkBool32>::create(VK_TRUE));
+        if (writesNormals(key))
+            fragmentSpecConstants.emplace(sWriteNormalsConstant, vsg::Value<VkBool32>::create(VK_FALSE));
         for (auto [binding, uvSet] : key.nonStandardUvSets)
             if (binding != Descriptors::TEXMAT_BINDING && binding != Descriptors::ENV_UNIT)
                 fragmentSpecConstants.emplace(
@@ -328,8 +342,7 @@ namespace Pipeline
             vsg::InputAssemblyState::create(key.primitiveTopology), rasterState,
             vsg::ColorBlendState::create(colorBlendAttachments), vsg::MultisampleState::create(), depthStencilState };
 
-        return Pipeline::BindGraphicsPipeline::create(
-            vsg::GraphicsPipeline::create(mLayout, shaders, pipelineStates), key, this);
+        return Pipeline::BindGraphicsPipeline::create(createWorldPipeline(mLayout, shaders, pipelineStates), key, this);
     }
 
     vsg::ref_ptr<vsg::BindGraphicsPipeline> BindGraphicsPipeline::createTransparentVariant() const
