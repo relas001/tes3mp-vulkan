@@ -27,6 +27,7 @@ Features
 
 * The picture is prepared by several threads while the game already works on the next frame. The goal is a higher frame rate in big cities.
 * Distant terrain and buildings, with simpler models in the distance
+* Ground and distant buildings that are hidden behind something else are skipped, which saves a lot of work for the graphics card
 * Shadows with soft edges, water with reflections and refraction
 * HDR, bloom, tone mapping and eye adaptation
 * Post processing effects in the .omwfx format of OpenMW 0.48
