@@ -37,7 +37,7 @@ RTT is an acronym for Render To Texture which allows rendering of the scene to b
 Higher values produces better visuals and result in a marginally lower frame rate depending on your graphics hardware.
 
 In the Water tab of the Video panel of the Options menu, the choices are Low (512), Medium (1024) and High (2048).
-This setting has no effect if the shader setting is false.
+Above 1024, the texture never has more lines than the window. More of them make hardly any difference, but cost a lot.
 It is recommended to use values that are a power of two because this results in more efficient use of video hardware.
 
 This setting has no effect if the shader setting is false.

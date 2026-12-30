@@ -440,16 +440,16 @@ namespace MWRender
         // Reflection and refraction of the water. Their textures are in the descriptor set of the view, so they
         // have to exist before it.
         mRttContext = context;
-        const auto rttSize = static_cast<uint32_t>(std::clamp(Settings::Manager::getInt("rtt size", "Water"), 128, 4096));
+        const uint32_t waterImages = waterImageSize();
         if (WaterVisibility::sSupport.test && !Misc::isSwitchedOff("watertest"))
             mWaterVisibility = std::make_unique<WaterVisibility>(context->device, resourceSystem->shaderOptions);
         mReflection = std::make_unique<WaterView>(WaterView::Kind::Reflection, *context, mEngine.sceneSamples(),
-            rttSize, mRecordProjectionMatrix, *resourceSystem->shaderOptions,
+            waterImages, mRecordProjectionMatrix, *resourceSystem->shaderOptions,
             vsg::Descriptors{ env, View::dummyShadowMap(), View::dummyShadowSampler() }, mWaterVisibility.get());
         vsg::Descriptors refractionShared{ env };
         refractionShared.insert(refractionShared.end(), shadowDescriptors.begin(), shadowDescriptors.end());
         mRefraction = std::make_unique<WaterView>(WaterView::Kind::Refraction, *context, mEngine.sceneSamples(),
-            rttSize, mRecordProjectionMatrix, *resourceSystem->shaderOptions, refractionShared, mWaterVisibility.get());
+            waterImages, mRecordProjectionMatrix, *resourceSystem->shaderOptions, refractionShared, mWaterVisibility.get());
         mWaterScene = vsg::Switch::create();
         // Small feature culling. The water passes have their own threshold.
         const bool smallFeatureCulling = Settings::Manager::getBool("small feature culling", "Camera");
@@ -2112,40 +2112,53 @@ namespace MWRender
         mRefraction->refractionScale = std::clamp(Settings::Manager::getFloat("refraction scale", "Water"), 0.f, 1.f);
         updateWaterPasses();
 
-        // The textures get replaced, so wait for the frames that still read the old ones
-        const auto size = static_cast<uint32_t>(std::clamp(Settings::Manager::getInt("rtt size", "Water"), 128, 4096));
-        if (size != mReflection->resolution())
+        resizeWaterImages();
+    }
+
+    uint32_t RenderManager::waterImageSize() const
+    {
+        // More lines than the window has make hardly any difference, so the highest setting only counts on a large
+        // screen. In steps, because each change replaces the images, and somebody may be dragging the edge of the window.
+        const uint32_t lines = std::max(1024u, mEngine.extent2D().height / 128 * 128);
+        const int setting = std::clamp(Settings::Manager::getInt("rtt size", "Water"), 128, 4096);
+        return std::min(static_cast<uint32_t>(setting), lines);
+    }
+
+    void RenderManager::resizeWaterImages()
+    {
+        const uint32_t size = waterImageSize();
+        if (size == mReflection->resolution())
+            return;
+        // Wait for the frames that still read the old images
+        vkDeviceWaitIdle(*mCompileContext->device);
+        mReflection->setResolution(*mRttContext, size);
+        mRefraction->setResolution(*mRttContext, size);
+        // The set of the view is bound twice, by the scene and by the light grid. A bind command remembers the Vulkan
+        // handle forever, so both have to be replaced.
+        vsg::ref_ptr<vsg::DescriptorSet> viewSet = mViewBindDescriptorSet->descriptorSet;
+        viewSet->release();
+        auto rebind = [&](const vsg::BindDescriptorSet& old) {
+            auto rebound
+                = vsg::BindDescriptorSet::create(old.pipelineBindPoint, old.layout.get(), old.firstSet, viewSet.get());
+            if (!mCompileContext->compile(rebound))
+                Log(Debug::Error) << "Error: failed to rebuild water reflection textures (" << size << ")";
+            return rebound;
+        };
+        for (auto& stateCommand : mSceneRoot->stateCommands)
         {
-            vkDeviceWaitIdle(*mCompileContext->device);
-            mReflection->setResolution(*mRttContext, size);
-            mRefraction->setResolution(*mRttContext, size);
-            // The set of the view is bound twice, by the scene and by the light grid. A bind command remembers the
-            // Vulkan handle forever, so both have to be replaced.
-            vsg::ref_ptr<vsg::DescriptorSet> viewSet = mViewBindDescriptorSet->descriptorSet;
-            viewSet->release();
-            auto rebind = [&](const vsg::BindDescriptorSet& old) {
-                auto rebound = vsg::BindDescriptorSet::create(
-                    old.pipelineBindPoint, old.layout.get(), old.firstSet, viewSet.get());
-                if (!mCompileContext->compile(rebound))
-                    Log(Debug::Error) << "Error: failed to rebuild water reflection textures (" << size << ")";
-                return rebound;
-            };
-            for (auto& stateCommand : mSceneRoot->stateCommands)
+            if (stateCommand == mViewBindDescriptorSet)
             {
-                if (stateCommand == mViewBindDescriptorSet)
-                {
-                    mViewBindDescriptorSet = rebind(*mViewBindDescriptorSet);
-                    stateCommand = mViewBindDescriptorSet;
-                }
+                mViewBindDescriptorSet = rebind(*mViewBindDescriptorSet);
+                stateCommand = mViewBindDescriptorSet;
             }
-            if (auto commands = mLightGrid->node().cast<vsg::Commands>())
+        }
+        if (auto commands = mLightGrid->node().cast<vsg::Commands>())
+        {
+            for (auto& child : commands->children)
             {
-                for (auto& child : commands->children)
-                {
-                    auto bind = child.cast<vsg::BindDescriptorSet>();
-                    if (bind && bind->descriptorSet == viewSet)
-                        child = rebind(*bind);
-                }
+                auto bind = child.cast<vsg::BindDescriptorSet>();
+                if (bind && bind->descriptorSet == viewSet)
+                    child = rebind(*bind);
             }
         }
     }
@@ -2364,6 +2377,7 @@ namespace MWRender
             sPostProcessor->compileOutput(*mRenderGraph->window);
         mSceneCamera->viewportState->set(0, 0, sceneExtent().width, sceneExtent().height);
         updateProjectionMatrix();
+        resizeWaterImages();
     }
 
     void RenderManager::applyRenderScale()

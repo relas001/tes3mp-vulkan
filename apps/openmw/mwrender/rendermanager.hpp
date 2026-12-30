@@ -410,6 +410,9 @@ namespace MWRender
         vsg::ref_ptr<vsg::BindDescriptorSet> mViewBindDescriptorSet;
         vsg::ref_ptr<View::CollectLights> mCollectLights;
         void applyWaterSettings();
+        // The size of the images for the reflection and the refraction
+        uint32_t waterImageSize() const;
+        void resizeWaterImages();
         void applyLightSettings();
         void updateWaterPasses();
         ScreenArea visibleWater(const vsg::dmat4& view, float level) const;
