@@ -1,5 +1,7 @@
 #include "effect.hpp"
 
+#include <algorithm>
+
 #include <vsg/nodes/Switch.h>
 
 #include <components/animation/attachbone.hpp>
@@ -62,19 +64,13 @@ namespace MWRender
         }
         else if (!ptr.getClass().isNpc())
         {
+            // The effects are made for people, so scale them to the size of the object
+            const osg::Vec3f bounds = world->getHalfExtents(ptr) * 2.f;
+            const float scale = std::max({ bounds.x() / 64.f, bounds.y() / 64.f, bounds.z() / 128.f });
+            if (!(scale > 0.f))
+                return;
             auto trans = vsg::ref_ptr{ new Anim::Transform };
-            osg::Vec3f bounds(MWBase::Environment::get().getWorld()->getHalfExtents(ptr) * 2.f);
-            float scale = std::max({ bounds.x(), bounds.y(), bounds.z() / 2.f }) / 64.f;
-            if (scale > 1.f)
-                trans->setScale(scale);
-            float offset = 0.f;
-            if (bounds.z() < 128.f)
-                offset = bounds.z() - 128.f;
-            else if (bounds.z() < bounds.x() + bounds.y())
-                offset = 128.f - bounds.z();
-            if (world->isFlying(ptr))
-                offset /= 20.f;
-            trans->translation = { 0.f, 0.f, offset * scale };
+            trans->setScale(scale);
             trans->children = { node };
             node = trans;
         }

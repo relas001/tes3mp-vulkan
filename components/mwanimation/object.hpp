@@ -98,6 +98,7 @@ namespace MWAnim
 
         /*
          * An optional StateGroup is provided for extensions. When a StateGroup is created, existing children are re-parented to it.
+         * Only the spell effects stay outside.
          */
         vsg::StateGroup* getOrCreateStateGroup();
         vsg::StateGroup* getStateGroup();
@@ -107,7 +108,14 @@ namespace MWAnim
         vsg::Group* nodeToAddChildrenTo();
 
         /*
-         * Returns the node for the skeleton, body parts and effects on bones. Effects without a bone and lights go to nodeToAddChildrenTo().
+         * Spell effects without a bone. They have their own place next to the StateGroup, because they don't fade with
+         * an invisible actor.
+         */
+        void addEffectNode(vsg::ref_ptr<vsg::Node> node);
+        void removeEffectNode(const vsg::ref_ptr<vsg::Node>& node);
+
+        /*
+         * Returns the node for the skeleton, body parts and effects on bones. Lights go to nodeToAddChildrenTo().
          * Only the player has a separate one, because the first person view is drawn with its own projection.
          */
         vsg::Group* skeletonParent();
@@ -115,6 +123,9 @@ namespace MWAnim
     protected:
         void setObjectRoot(vsg::Group* root);
         vsg::ref_ptr<vsg::Group> mObjectRoot;
+
+    private:
+        std::vector<vsg::ref_ptr<vsg::Node>> mEffectNodes; // children of the transform
     };
 }
 

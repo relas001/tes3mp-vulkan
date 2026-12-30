@@ -24,6 +24,7 @@
 #include <components/vsgutil/compilecontext.hpp>
 #include <components/vsgutil/cullnode.hpp>
 #include <components/vsgutil/name.hpp>
+#include <components/vsgutil/removechild.hpp>
 #include <components/vsgutil/scenechange.hpp>
 #include <components/vsgutil/scenegeneration.hpp>
 
@@ -713,10 +714,26 @@ namespace MWAnim
         {
             vsgUtil::beforeSceneChange("object state");
             mStateGroup = TransparentStateGroup::create();
-            mStateGroup->children = mTransform->children;
+            for (auto& child : mTransform->children)
+                if (std::find(mEffectNodes.begin(), mEffectNodes.end(), child) == mEffectNodes.end())
+                    mStateGroup->addChild(child);
             mTransform->children = { mStateGroup };
+            for (auto& effect : mEffectNodes)
+                mTransform->addChild(effect);
         }
         return mStateGroup.get();
+    }
+
+    void Object::addEffectNode(vsg::ref_ptr<vsg::Node> node)
+    {
+        mEffectNodes.push_back(node);
+        mTransform->addChild(node);
+    }
+
+    void Object::removeEffectNode(const vsg::ref_ptr<vsg::Node>& node)
+    {
+        std::erase(mEffectNodes, node);
+        vsgUtil::removeChild(mTransform.get(), node);
     }
 
     vsg::StateGroup* Object::getStateGroup()

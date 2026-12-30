@@ -72,7 +72,7 @@ namespace MWAnim
     {
         vsgUtil::beforeSceneChange("effect on object");
         parentObject = obj;
-        obj->nodeToAddChildrenTo()->addChild(node);
+        obj->addEffectNode(node);
     }
 
     bool Effect::run(float dt)
@@ -104,7 +104,7 @@ namespace MWAnim
         }
         else if (parentObject)
         {
-            vsgUtil::removeChild(parentObject->nodeToAddChildrenTo(), node);
+            parentObject->removeEffectNode(node);
             parentObject = {};
         }
 
