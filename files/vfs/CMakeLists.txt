@@ -27,3 +27,11 @@ set(L10N_FILES
 )
 
 copy_all_resource_files(${CMAKE_CURRENT_SOURCE_DIR} ${OPENMW_MYGUI_FILES_ROOT} resources/vfs/l10n/TES3MP "${L10N_FILES}")
+
+# Names of the settings in the effects that come with OpenMW
+set(EFFECT_L10N_FILES
+    l10n/OMWShaders/en.yaml
+    l10n/OMWShaders/ru.yaml
+)
+
+copy_all_resource_files(${CMAKE_CURRENT_SOURCE_DIR} ${OPENMW_MYGUI_FILES_ROOT} resources/vfs/l10n/OMWShaders "${EFFECT_L10N_FILES}")

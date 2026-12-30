@@ -136,6 +136,13 @@ namespace MWGui
             return MyGUI::LanguageManager::getInstance().replaceTags(text);
         }
 
+        void setTooltip(MyGUI::Widget* widget, const std::string& text)
+        {
+            widget->setUserString("ToolTipType", "Layout");
+            widget->setUserString("ToolTipLayout", "TextToolTip");
+            widget->setUserString("Caption_Text", text);
+        }
+
         // How many digits the step needs: 2 for 0.25, 4 for 0.0125
         int decimalsFor(double step)
         {
@@ -335,6 +342,8 @@ namespace MWGui
                 MyGUI::Align::Left | MyGUI::Align::Top);
             row.mLabel->setCaption(name);
             row.mLabel->setStateSelected(Misc::StringUtils::ciEqual(name, mShaderSelected));
+            if (row.mLabel->getTextSize().width > row.mLabel->getWidth())
+                setTooltip(row.mLabel, MyGUI::TextIterator::toTagsString(name));
             row.mLabel->eventMouseButtonClick += MyGUI::newDelegate(this, &SettingsWindow::onShaderSelected);
             row.mLabel->eventMouseWheel += MyGUI::newDelegate(this, &SettingsWindow::onShaderWheel);
             mShaderEffects.push_back(row);
@@ -400,6 +409,11 @@ namespace MWGui
             return;
         }
         const fx::Technique& technique = *mShaderParsed;
+        if (!technique.description.empty())
+            for (const ShaderEffectRow& row : mShaderEffects)
+                if (Misc::StringUtils::ciEqual(row.mName, mShaderSelected))
+                    setTooltip(row.mLabel,
+                        MyGUI::TextIterator::toTagsString(row.mName) + "\n" + localize(technique.description));
 
         for (const fx::Uniform& uniform : technique.uniforms)
         {
@@ -422,6 +436,13 @@ namespace MWGui
             base.mDefault = defaultString(uniform);
             const std::string* own = findSetting(mShaderSelected, uniform.name, base.mKey);
             const std::string value = own ? *own : base.mDefault;
+            auto addDescription = [&](MyGUI::Widget* label) {
+                label->setNeedMouseFocus(!uniform.description.empty());
+                if (uniform.description.empty())
+                    return;
+                setTooltip(label, localize(uniform.description));
+                label->eventMouseWheel += MyGUI::newDelegate(this, &SettingsWindow::onShaderWheel);
+            };
 
             // Switches and lists of choices are buttons
             auto addButton = [&](ShaderSettingRow row, const std::string& caption) {
@@ -441,7 +462,7 @@ namespace MWGui
                 row.mLabel = mShaderSettings->createWidget<MyGUI::TextBox>("SandText",
                     MyGUI::IntCoord(left, top + 2, std::max(20, width - left), 18), MyGUI::Align::Left | MyGUI::Align::Top);
                 row.mLabel->setCaption(row.mName);
-                row.mLabel->setNeedMouseFocus(false);
+                addDescription(row.mLabel);
                 mShaderRows.push_back(row);
                 top += 26;
             };
@@ -452,7 +473,7 @@ namespace MWGui
                 row.mLabel = mShaderSettings->createWidget<MyGUI::TextBox>(
                     "SandText", MyGUI::IntCoord(0, top, width, 18), MyGUI::Align::Left | MyGUI::Align::Top);
                 row.mLabel->setCaption(row.mName + " (" + formatNumber(current, row.mDecimals) + ")");
-                row.mLabel->setNeedMouseFocus(false);
+                addDescription(row.mLabel);
                 row.mSlider = mShaderSettings->createWidget<MyGUI::ScrollBar>(
                     "MW_HScroll", MyGUI::IntCoord(0, top + 20, width, 18), MyGUI::Align::Left | MyGUI::Align::Top);
                 row.mSlider->setScrollRange(static_cast<size_t>(positions));
