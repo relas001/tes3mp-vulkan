@@ -133,19 +133,19 @@ float omw_GetSunShadow(vec3 viewPos)
 struct _omw_PointLight
 {
     vec4 colorRadius;
-    vec4 position; // in view space. The w of the first one has the number of lights.
+    vec4 position; // in the world, the first one also has the number of lights
 };
 
-layout(std430) readonly buffer _omw_lights { _omw_PointLight omw_PointLightData[]; };
+layout(std140) uniform _omw_lights { _omw_PointLight omw_PointLightData[@maxPointLights]; };
 
 int omw_GetPointLightCount()
 {
-    return clamp(int(omw_PointLightData[0].position.w), 0, min(omw_PointLightData.length(), @maxPointLights));
+    return clamp(int(omw_PointLightData[0].position.w), 0, @maxPointLights);
 }
 
 vec3 omw_GetPointLightWorldPos(int index)
 {
-    return (omw.invViewMatrix * vec4(omw_PointLightData[index].position.xyz, 1.0)).xyz;
+    return omw_PointLightData[index].position.xyz;
 }
 
 vec3 omw_GetPointLightDiffuse(int index)
@@ -228,9 +228,12 @@ vec3 omw_GetWorldPosFromUV(vec2 uv)
 #else
     float flippedDepth = omw_GetDepth(uv) * 2.0 - 1.0;
 #endif
-    vec4 clip_space = vec4(uv * 2.0 - 1.0, flippedDepth, 1.0);
-    vec4 world_space = omw.invViewMatrix * (omw.invProjectionMatrix * clip_space);
-    return world_space.xyz / world_space.w;
+    // The effects call this very often, so leave out the elements that are zero in the inverse of a projection
+    vec2 clip = uv * 2.0 - 1.0;
+    vec3 viewPos = vec3(clip.x * omw.invProjectionMatrix[0][0] + omw.invProjectionMatrix[3][0],
+        clip.y * omw.invProjectionMatrix[1][1] + omw.invProjectionMatrix[3][1], omw.invProjectionMatrix[3][2]);
+    viewPos /= flippedDepth * omw.invProjectionMatrix[2][3] + omw.invProjectionMatrix[3][3];
+    return mat3(omw.invViewMatrix) * viewPos + omw.invViewMatrix[3].xyz;
 }
 
 float omw_GetLinearDepth(vec2 uv)
@@ -386,9 +389,6 @@ void main()
 
             // Not simply 450, because newer versions have keywords like "patch" that some effects use as names
             const int version = std::max(330, technique.glslVersion);
-            // for the buffer with the lights
-            if (version < 430)
-                extensions += "#extension GL_ARB_shader_storage_buffer_object : enable\n";
             if (version < 420)
             {
                 extensions += "#extension GL_ARB_shader_image_load_store : enable\n";
@@ -397,7 +397,7 @@ void main()
             replaceAll(header, "@version", std::to_string(version));
             replaceAll(header, "@extensions", extensions);
             replaceAll(header, "@lightAttenuation", lightAttenuationGLSL(options.lightAttenuation));
-            replaceAll(header, "@maxPointLights", std::to_string(options.maxPointLights));
+            replaceAll(header, "@maxPointLights", std::to_string(std::max(1u, options.maxPointLights)));
             replaceAll(header, "@radialFog", options.radialFog ? "1" : "0");
             replaceAll(header, "@exponentialFog", options.exponentialFog ? "1" : "0");
             replaceAll(header, "@hdr", technique.hdr ? "1" : "0");
@@ -447,7 +447,7 @@ void main()
                 OpDecorate = 71
             };
             constexpr uint32_t sDecorationBinding = 33;
-            constexpr uint32_t sUniformConstant = 0, sUniform = 2, sStorageBuffer = 12; // storage classes
+            constexpr uint32_t sUniformConstant = 0, sUniform = 2; // storage classes
 
             struct Variable
             {
@@ -477,7 +477,7 @@ void main()
                         parents[args[0]] = args[2];
                         break;
                     case OpVariable:
-                        if (args[2] == sUniformConstant || args[2] == sUniform || args[2] == sStorageBuffer)
+                        if (args[2] == sUniformConstant || args[2] == sUniform)
                             variables.push_back({ args[1], args[0], args[2] });
                         break;
                     case OpDecorate:
@@ -513,8 +513,7 @@ void main()
                     if (variable.storage == sUniformConstant)
                         dead.dimensions = static_cast<int>(imageDimensions[parents[type]]);
                     else
-                        dead.kind = variable.storage == sUniform ? ResourceBinding::Kind::UniformBlock
-                                                                 : ResourceBinding::Kind::StorageBlock;
+                        dead.kind = ResourceBinding::Kind::UniformBlock;
                     resource = resources.insert(resources.end(), dead);
                 }
                 code[binding->second] = resource->binding;
@@ -641,7 +640,7 @@ void main()
         if (!program.mapIO(resolver.get(), ioMapper.get()))
             throw BuildError(name + " (mapIO): " + program.getInfoLog());
 
-        // Without SeparateBuffers the storage buffers are listed among the uniform blocks
+        // Without SeparateBuffers the storage buffers would be listed among the uniform blocks
         if (!program.buildReflection(
                 EShReflectionDefault | EShReflectionAllBlockVariables | EShReflectionSeparateBuffers))
             throw BuildError(name + " (reflection): " + program.getInfoLog());
@@ -660,18 +659,8 @@ void main()
             result.resources.push_back(resource);
         }
 
-        for (int i = 0; i < program.getNumBufferBlocks(); ++i)
-        {
-            const auto& block = program.getBufferBlock(i);
-            if (block.getBinding() < 0)
-                continue; // not used by the shader
-            ResourceBinding resource;
-            resource.kind = ResourceBinding::Kind::StorageBlock;
-            resource.name = block.name;
-            resource.binding = static_cast<uint32_t>(block.getBinding());
-            resource.size = static_cast<uint32_t>(std::max(block.size, 0));
-            result.resources.push_back(resource);
-        }
+        if (program.getNumBufferBlocks() > 0)
+            throw BuildError(name + ": storage buffers aren't supported");
 
         for (int i = 0; i < program.getNumUniformVariables(); ++i)
         {

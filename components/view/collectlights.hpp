@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include <vsg/app/ViewMatrix.h>
 #include <vsg/state/ViewDependentState.h>
 
 namespace View
@@ -15,13 +16,14 @@ namespace View
     {
         struct EffectEntry
         {
-            vsg::vec3 position;
+            vsg::vec3 position; // in the world
             vsg::vec4 color;
         };
 
         const size_t mMaxLights;
         vsg::ref_ptr<vsg::vec4Array> mData;
         vsg::ref_ptr<vsg::vec4Array> mEffectData;
+        vsg::ref_ptr<const vsg::ViewMatrix> mEffectViewMatrix;
         std::vector<EffectEntry> mEffectEntries;
         // Squared distance to the eye and index, for sorting
         std::vector<std::pair<float, uint32_t>> mEffectOrder;
@@ -42,8 +44,9 @@ namespace View
         vsg::ref_ptr<vsg::vec4Array> data() { return mData; }
 
         // A copy of the lights for post processing shaders. The nearest lights come first, because effects often look at a
-        // limited number of them. Call it before the first frame.
-        vsg::ref_ptr<vsg::vec4Array> createEffectData();
+        // limited number of them. The shaders read it as a uniform buffer, and maxSize is the limit of the graphics card
+        // for one. viewMatrix is the one that the lights are recorded with. Call it before the first frame.
+        vsg::ref_ptr<vsg::vec4Array> createEffectData(size_t maxSize, vsg::ref_ptr<const vsg::ViewMatrix> viewMatrix);
 
         // Lights fade out between these distances and are left out beyond fadeEnd, 0 for no limit
         float fadeStart = 0.f;
@@ -63,7 +66,8 @@ namespace View
 
     private:
         void pack(const vsg::dmat4* projection);
-        void addEffectEntries(const vsg::dmat4& modelview, const PointLight& light, const vsg::vec4& color);
+        void addEffectEntries(const vsg::dmat4& modelview, const vsg::dmat4& invView, const PointLight& light,
+            const vsg::vec4& color);
     };
 }
 

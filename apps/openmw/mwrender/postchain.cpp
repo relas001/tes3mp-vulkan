@@ -111,7 +111,8 @@ namespace MWRender
 
         // Reads the volumes of the effects, which are uncompressed DDS files. vsgXchange doesn't know some of these
         // formats (L8). Returns null if the file is missing or compressed. Only the first mip level is read.
-        vsg::ref_ptr<vsg::Data> readUncompressedDds(const VFS::Manager& vfs, const std::string& path)
+        vsg::ref_ptr<vsg::Data> readUncompressedDds(
+            const VFS::Manager& vfs, const std::string& path, VkComponentMapping& components)
         {
             if (!vfs.exists(path))
                 return {};
@@ -138,6 +139,18 @@ namespace MWRender
             const size_t texels = size_t(width) * height * depth;
             if (bytes.size() < 128 + texels * bytesPerTexel)
                 return {};
+
+            // Most of them are noise with one channel. Effects read it many times for every pixel, and with one byte per
+            // texel it fits into the cache of the graphics card.
+            if (bits == 8 && (pixelFlags & sLuminance) && masks[0] == 0xff)
+            {
+                auto data = vsg::ubyteArray3D::create(width, height, depth, vsg::Data::Properties{ VK_FORMAT_R8_UNORM });
+                data->properties.imageViewType = VK_IMAGE_VIEW_TYPE_3D;
+                std::memcpy(data->dataPointer(), bytes.data() + 128, texels);
+                components = { VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R,
+                    VK_COMPONENT_SWIZZLE_ONE };
+                return data;
+            }
 
             auto channel = [](uint32_t value, uint32_t mask, uint8_t absent) -> uint8_t {
                 if (mask == 0)
@@ -941,11 +954,12 @@ void main()
             // VSG generates the mip levels on upload if the filter wants them
             vsgSampler->maxLod = usesMipmaps(sampler.minFilter) ? VK_LOD_CLAMP_NONE : 0.f;
             vsg::ref_ptr<vsg::Data> data;
+            VkComponentMapping components{};
             if (sampler.dimensions == 3)
             {
                 // Only the first level of a volume. If it's missing, the placeholder has to be a volume too.
                 vsgSampler->maxLod = 0.f;
-                data = readUncompressedDds(mVFS, sampler.source);
+                data = readUncompressedDds(mVFS, sampler.source, components);
                 if (!data)
                 {
                     Log(Debug::Warning) << "Post processing: " << name << ": '" << sampler.source
@@ -972,8 +986,10 @@ void main()
                     Log(Debug::Warning) << "Post processing: " << name << ": '" << sampler.source
                                         << "' has a format that can't be turned, it will be upside down";
             }
-            loaded->samplers[sampler.name] = vsg::ImageInfo::create(vsgSampler, data);
-            mSharedImages[shareKey] = loaded->samplers[sampler.name];
+            auto image = vsg::ImageInfo::create(vsgSampler, data);
+            image->imageView->components = components;
+            loaded->samplers[sampler.name] = image;
+            mSharedImages[shareKey] = image;
         }
 
         Log(Debug::Info) << "Post processing: loaded '" << name << "', " << loaded->passes.size() << " passes";
@@ -994,8 +1010,6 @@ void main()
             VkDescriptorType type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             if (resource.kind == fx::ResourceBinding::Kind::UniformBlock)
                 type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-            else if (resource.kind == fx::ResourceBinding::Kind::StorageBlock)
-                type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; // the lights
             // The functions of an effect end up in both shaders, and the reflection doesn't always notice the vertex shader
             bindings.push_back(
                 { resource.binding, type, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr });
@@ -1401,17 +1415,6 @@ void main()
         vsg::Descriptors descriptors;
         for (const auto& resource : pass.compiled.resources)
         {
-            // There is only one storage buffer, the lights
-            if (resource.kind == fx::ResourceBinding::Kind::StorageBlock)
-            {
-                if (resource.name != "_omw_lights")
-                    Log(Debug::Error) << "Post processing: " << technique.technique.name << "/" << pass.pass->name
-                                      << ": unknown buffer '" << resource.name << "'";
-                descriptors.push_back(vsg::DescriptorBuffer::create(
-                    vsg::BufferInfoList{ mLights }, resource.binding, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
-                continue;
-            }
-
             if (resource.kind == fx::ResourceBinding::Kind::UniformBlock)
             {
                 vsg::ref_ptr<vsg::BufferInfo> info;
@@ -1421,6 +1424,8 @@ void main()
                     info = pass.globals;
                 else if (resource.name == "_omw_shadow")
                     info = mShadowInfo;
+                else if (resource.name == "_omw_lights")
+                    info = mLights;
                 if (!info)
                 {
                     Log(Debug::Error) << "Post processing: " << technique.technique.name << "/" << pass.pass->name

@@ -75,13 +75,16 @@ namespace View
     {
     }
 
-    vsg::ref_ptr<vsg::vec4Array> CollectLights::createEffectData()
+    vsg::ref_ptr<vsg::vec4Array> CollectLights::createEffectData(
+        size_t maxSize, vsg::ref_ptr<const vsg::ViewMatrix> viewMatrix)
     {
+        mEffectViewMatrix = viewMatrix;
         if (!mEffectData)
         {
             // Two vec4 per light, see omw_PointLightData in components/fx/shaderbuilder.cpp
+            const size_t lights = std::min(mMaxLights, maxSize / (2 * sizeof(vsg::vec4)));
             mEffectData = dynamic(
-                vsg::vec4Array::create(static_cast<uint32_t>(mMaxLights * 2), vsg::vec4(0.f, 0.f, 0.f, 0.f)));
+                vsg::vec4Array::create(static_cast<uint32_t>(lights * 2), vsg::vec4(0.f, 0.f, 0.f, 0.f)));
             mEffectOrder.reserve(mMaxLights);
         }
         return mEffectData;
@@ -95,11 +98,13 @@ namespace View
     }
 
     void CollectLights::addEffectEntries(
-        const vsg::dmat4& modelview, const PointLight& light, const vsg::vec4& color)
+        const vsg::dmat4& modelview, const vsg::dmat4& invView, const PointLight& light, const vsg::vec4& color)
     {
-        auto add = [&](const vsg::vec3& position, const vsg::vec4& c) {
-            mEffectOrder.emplace_back(vsg::length2(position), static_cast<uint32_t>(mEffectEntries.size()));
-            mEffectEntries.push_back({ position, c });
+        auto add = [&](const vsg::dvec3& offset, const vsg::vec4& c) {
+            const vsg::dvec3 position = modelview * (light.position + offset);
+            mEffectOrder.emplace_back(
+                static_cast<float>(vsg::length2(position)), static_cast<uint32_t>(mEffectEntries.size()));
+            mEffectEntries.push_back({ vsg::vec3(invView * position), c });
         };
 
         if (light.effectOffsets.size() > 1)
@@ -108,15 +113,16 @@ namespace View
             const float share = 1.f / static_cast<float>(light.effectOffsets.size());
             const vsg::vec4 part(color.r * share, color.g * share, color.b * share, color.a);
             for (const auto& offset : light.effectOffsets)
-                add(vsg::vec3(modelview * (light.position + offset)), part);
+                add(offset, part);
         }
         else
-            add(vsg::vec3(modelview * (light.position + light.effectOffset)), color);
+            add(light.effectOffset, color);
     }
 
     void CollectLights::pack(const vsg::dmat4* projection)
     {
         const ViewFrustum frustum(projection);
+        const vsg::dmat4 invView = mEffectData ? vsg::inverse(mEffectViewMatrix->transform()) : vsg::dmat4();
         mEffectOrder.clear();
         mEffectEntries.clear();
 
@@ -164,7 +170,7 @@ namespace View
             // The effects draw a glow around every lamp. As in OpenMW, they don't get lights without a model and
             // negative ones.
             if (mEffectData && candidate.visible && light.visibleSource && color.r >= 0.f)
-                addEffectEntries(modelview, light, vsg::vec4(color, attenuationRadius));
+                addEffectEntries(modelview, invView, light, vsg::vec4(color, attenuationRadius));
         }
         mData->at(0).x = static_cast<float>(mCandidates.size());
         mData->at(0).y = static_cast<float>(distant - mCandidates.begin());

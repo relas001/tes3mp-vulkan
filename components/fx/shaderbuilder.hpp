@@ -52,8 +52,7 @@ namespace fx
         enum class Kind
         {
             Sampler,
-            UniformBlock,
-            StorageBlock // the lights of the scene
+            UniformBlock
         };
 
         Kind kind = Kind::Sampler;

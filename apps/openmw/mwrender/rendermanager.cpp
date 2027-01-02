@@ -594,7 +594,10 @@ namespace MWRender
         {
             sPostProcessor = std::make_unique<PostProcessor>(context, mEngine.sceneSamples(), mEngine.extent2D(),
                 resourceSystem->shaderOptions, *resourceSystem->getVFS(), resourceSystem->imageOptions,
-                vsg::BufferInfo::create(mCollectLights->createEffectData()), mShadow->effectShadowMap());
+                vsg::BufferInfo::create(mCollectLights->createEffectData(
+                    mEngine.getOrCreatePhysicalDevice()->getProperties().limits.maxUniformBufferRange,
+                    mRecordViewMatrix)),
+                mShadow->effectShadowMap());
             sShadowForEffects = mShadow->shadow && sPostProcessor->shadowWanted();
             postSceneGraph = sPostProcessor->sceneGraph();
             postSceneGraph->children = { mView };
