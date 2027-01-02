@@ -57,7 +57,11 @@ namespace MWGui
             void onButtonPressed(int button) { eventButtonPressed(button); eventButtonPressed.clear(); }
 
         private:
+            /// Creates the boxes of the new messages
+            void createPending();
+
             std::vector<MessageBox*> mMessageBoxes;
+            std::vector<std::string> mPending;
             InteractiveMessageBox* mInterMessageBoxe;
             MessageBox* mStaticMessageBox;
             float mMessageBoxSpeed;

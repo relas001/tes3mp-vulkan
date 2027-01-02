@@ -460,10 +460,11 @@ void Worldstate::setMapExplored()
 {
     for (const auto &mapTile : mapTiles)
     {
-        const MWWorld::CellStore *cellStore = MWBase::Environment::get().getWorld()->getExterior(mapTile.x, mapTile.y);
+        // Only the name of the cell is needed. World::getExterior() would load all of its objects, and there can be thousands of tiles.
+        const ESM::Cell *cell = MWBase::Environment::get().getWorld()->getStore().get<ESM::Cell>().search(mapTile.x, mapTile.y);
 
-        if (!cellStore->getCell()->mName.empty())
-            MWBase::Environment::get().getWindowManager()->addVisitedLocation(cellStore->getCell()->mName, mapTile.x, mapTile.y);
+        if (cell && !cell->mName.empty())
+            MWBase::Environment::get().getWindowManager()->addVisitedLocation(cell->mName, mapTile.x, mapTile.y);
 
         MWBase::Environment::get().getWindowManager()->setGlobalMapImage(mapTile.x, mapTile.y, mapTile.imageData);
 

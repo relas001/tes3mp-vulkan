@@ -887,7 +887,7 @@ namespace MWWorld
             {
                 LiveCellRefBase* mergedRef = mergedRefs[i];
 
-                if (Misc::StringUtils::ciEqual(refId, mergedRef->mRef.getRefId()))
+                if (Misc::StringUtils::ciEqual(refId, *mergedRef->mRef.getRefIdPtr()))
                 {
                     MWWorld::Ptr ptr(mergedRef, cellStore);
 

@@ -44,6 +44,31 @@
 
 using namespace mwmp;
 
+namespace
+{
+    /// Whether the text of a journal entry contains something about the person it comes from, see Interpreter::fixDefinesDialog()
+    bool mentionsActor(const std::string& quest, int index)
+    {
+        const ESM::Dialogue *dialogue = MWBase::Environment::get().getWorld()->getStore().get<ESM::Dialogue>().search(quest);
+        if (!dialogue)
+            return false;
+
+        for (const ESM::DialInfo& info : dialogue->mInfo)
+        {
+            if (info.mData.mJournalIndex != index)
+                continue;
+
+            const std::string& text = info.mResponse;
+            for (std::size_t i = text.find_first_of("%^"); i != std::string::npos; i = text.find_first_of("%^", i + 1))
+                for (const std::string name : { "faction", "nextpcrank", "pcnextrank", "pcrank", "rank", "class", "race", "name" })
+                    if (Misc::StringUtils::ciEqual(text.substr(i + 1, name.size()), name))
+                        return true;
+            return false;
+        }
+        return false;
+    }
+}
+
 std::map<std::string, int> storedItemRemovals;
 
 LocalPlayer::LocalPlayer()
@@ -753,7 +778,10 @@ void LocalPlayer::addJournalItems()
             LOG_APPEND(TimedLog::LOG_VERBOSE, "- type: ENTRY, quest: %s, index: %i, actorRefId: %s",
                 journalItem.quest.c_str(), journalItem.index, journalItem.actorRefId.c_str());
 
-            ptrFound = MWBase::Environment::get().getWorld()->searchPtr(journalItem.actorRefId, false);
+            // This searches all cells of the world. A server with a shared journal sends thousands of entries at the login,
+            // and very few of them need it.
+            if (mentionsActor(journalItem.quest, journalItem.index))
+                ptrFound = MWBase::Environment::get().getWorld()->searchPtr(journalItem.actorRefId, false);
 
             if (!ptrFound)
                 ptrFound = getPlayerPtr();

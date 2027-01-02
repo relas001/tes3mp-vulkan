@@ -29,6 +29,10 @@
 
 namespace MWGui
 {
+    namespace
+    {
+        constexpr std::size_t maxMessageBoxes = 3;
+    }
 
     MessageBoxManager::MessageBoxManager (float timePerChar)
     {
@@ -45,6 +49,7 @@ namespace MWGui
 
     int MessageBoxManager::getMessagesCount()
     {
+        createPending();
         return mMessageBoxes.size();
     }
 
@@ -65,12 +70,15 @@ namespace MWGui
             delete messageBox;
         }
         mMessageBoxes.clear();
+        mPending.clear();
 
         mLastButtonPressed = -1;
     }
 
     void MessageBoxManager::onFrame (float frameDuration)
     {
+        createPending();
+
         std::vector<MessageBox*>::iterator it;
         for(it = mMessageBoxes.begin(); it != mMessageBoxes.end();)
         {
@@ -117,20 +125,39 @@ namespace MWGui
 
     void MessageBoxManager::createMessageBox (const std::string& message, bool stat)
     {
-        MessageBox *box = new MessageBox(*this, message);
-        box->mCurrentTime = 0;
-        std::string realMessage = MyGUI::LanguageManager::getInstance().replaceTags(message);
-        box->mMaxTime = realMessage.length()*mMessageBoxSpeed;
+        // A server can send a whole journal with a message for each entry. Only the last ones would stay, so the others don't get a box.
+        mPending.push_back(message);
+        if (mPending.size() > maxMessageBoxes)
+            mPending.erase(mPending.begin());
 
-        if(stat)
-            mStaticMessageBox = box;
-
-        mMessageBoxes.push_back(box);
-
-        if(mMessageBoxes.size() > 3) {
-            delete *mMessageBoxes.begin();
-            mMessageBoxes.erase(mMessageBoxes.begin());
+        if (stat)
+        {
+            createPending();
+            mStaticMessageBox = mMessageBoxes.back();
         }
+    }
+
+    void MessageBoxManager::createPending()
+    {
+        if (mPending.empty())
+            return;
+
+        for (const std::string& message : mPending)
+        {
+            MessageBox *box = new MessageBox(*this, message);
+            box->mCurrentTime = 0;
+            std::string realMessage = MyGUI::LanguageManager::getInstance().replaceTags(message);
+            box->mMaxTime = realMessage.length()*mMessageBoxSpeed;
+
+            mMessageBoxes.push_back(box);
+
+            if (mMessageBoxes.size() > maxMessageBoxes)
+            {
+                delete *mMessageBoxes.begin();
+                mMessageBoxes.erase(mMessageBoxes.begin());
+            }
+        }
+        mPending.clear();
 
         int height = 0;
         for (MessageBox* messageBox : mMessageBoxes)
@@ -142,6 +169,7 @@ namespace MWGui
 
     void MessageBoxManager::removeStaticMessageBox ()
     {
+        createPending();
         removeMessageBox(mStaticMessageBox);
         mStaticMessageBox = nullptr;
     }
