@@ -575,7 +575,7 @@ namespace vsgAdapters
             auto& bones = ctrl->bones;
             bones.reserve(skin.mBones.size());
             // As in OpenMW 0.47, the transform of the skin itself is ignored. Some models only fit without it.
-            for (unsigned char i = 0; i < skin.mBones.size(); ++i)
+            for (size_t i = 0; i < skin.mBones.size(); ++i)
             {
                 const auto& boneData = data.mBones[i];
                 size_t boneIndex = bones.size();
@@ -615,6 +615,26 @@ namespace vsgAdapters
             addAnimContents(Anim::Contents::Skins | Anim::Contents::Controllers | Anim::Contents::DynamicBounds);
         }
 
+        static bool hasTextures(const NodeOptions& nodeOptions)
+        {
+            return std::any_of(nodeOptions.textureSets.begin(), nodeOptions.textureSets.end(),
+                [](const vsg::Descriptors& textures) { return !textures.empty(); });
+        }
+
+        // As in OpenMW, a texture that asks for a missing set of coordinates uses the first one
+        static void replaceMissingUvSets(NodeOptions& nodeOptions)
+        {
+            auto& uvSets = nodeOptions.nonStandardUvSets;
+            const auto missing = [&](const auto& entry) { return entry.second >= nodeOptions.numUvSets; };
+            const auto animated = uvSets.find(Pipeline::Descriptors::TEXMAT_BINDING);
+            if (animated != uvSets.end() && missing(*animated)
+                && std::none_of(uvSets.begin(), uvSets.end(), [&](const auto& entry) {
+                       return entry.first != animated->first && entry.second == animated->second;
+                   }))
+                Pipeline::removeMode(Pipeline::Mode::TEXMAT, nodeOptions.shader.modes); // moves no texture
+            std::erase_if(uvSets, missing);
+        }
+
         vsg::ref_ptr<vsg::Node> handleGeometry(const NifVsg::NiGeometry& niGeometry)
         {
             if (niGeometry.mData.empty())
@@ -652,15 +672,23 @@ namespace vsgAdapters
                 dataList.emplace_back(weights);
             }
 
+            auto& nodeOptions = getNodeOptions();
             static_assert(static_cast<int>(Pipeline::Mode::TEXCOORD) == 4);
             for (size_t uvSet = 0; uvSet < data.mUVList.size(); ++uvSet)
                 dataList.emplace_back(
                     copyModeArray<vsg::vec2Array>(data.mUVList[uvSet], Pipeline::Mode::TEXCOORD));
-            auto& nodeOptions = getNodeOptions();
+            nodeOptions.numUvSets = data.mUVList.size();
+            if (data.mUVList.empty() && hasTextures(nodeOptions))
+            {
+                // The shaders can't draw a texture without coordinates
+                nodeOptions.shader.addMode(Pipeline::Mode::TEXCOORD);
+                nodeOptions.numUvSets = 1;
+                dataList.emplace_back(vsg::vec2Array::create(data.mVertices.size()));
+            }
+            replaceMissingUvSets(nodeOptions);
             // Without the property, the vertex colors replace the ambient and diffuse color
             if (!data.mColors.empty() && !nodeOptions.vertexColorProperty)
                 nodeOptions.colorMode = 2;
-            nodeOptions.numUvSets = data.mUVList.size();
             addGlowMesh(nodeOptions, data.mVertices);
             addMeshBounds(nodeOptions, data.mVertices);
 
@@ -689,6 +717,8 @@ namespace vsgAdapters
                         continue;
                     mergedIndices.insert(mergedIndices.end(), strip.begin(), strip.end());
                 }
+                if (mergedIndices.empty())
+                    return {};
                 indices = copyArray<vsg::ushortArray>(mergedIndices);
                 topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
             }

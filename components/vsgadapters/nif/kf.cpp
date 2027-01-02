@@ -33,6 +33,11 @@ namespace vsgAdapters
                 {
                     auto seq = static_cast<const NifVsg::NiSequenceStreamHelper&>(*root);
                     NifVsg::ExtraPtr extra = seq.mExtra;
+                    if (extra.empty() || extra->recType != NifVsg::RC_NiTextKeyExtraData)
+                    {
+                        std::cerr << filename << " has no text keys" << std::endl;
+                        continue;
+                    }
                     controllers->tags = handleTextKeys(static_cast<const NifVsg::NiTextKeyExtraData&>(*extra.getPtr()));
 
                     extra = extra->mNext;
