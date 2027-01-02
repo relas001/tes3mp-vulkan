@@ -6,8 +6,8 @@
 
 namespace Misc
 {
-    // Leaves out parts of the renderer to find the one a graphics driver has trouble with, for example
-    // TES3MP_OFF=sky,water. The names are listed in the README.
+    // Turns off techniques of the renderer to find the one a graphics driver has trouble with, for example
+    // TES3MP_OFF=occlusion,lightgrid. The picture has to stay the same without them. The names are listed in the README.
     inline bool isSwitchedOff(std::string_view name)
     {
         const char* value = std::getenv("TES3MP_OFF");

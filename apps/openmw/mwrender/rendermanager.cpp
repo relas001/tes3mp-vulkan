@@ -916,15 +916,14 @@ namespace MWRender
         mWaterScene->children.clear();
         updateWaterPasses();
         mSimpleWater->setEnabled(mRenderModes[Render_Water]);
-        const bool sky = mRenderModes[Render_Sky] && !Misc::isSwitchedOff("sky");
+        const bool sky = mRenderModes[Render_Sky];
         // The frame starts with the solid buildings, then come the ground, the distant objects and the sky, so less of
         // them has to be shaded. Everything that may be transparent has to come after these.
         if (mRenderModes[Render_Scene])
         {
-            if (!Misc::isSwitchedOff("objects"))
-                mSceneRoot->addChild(StaticBatches::Chunks::create());
+            mSceneRoot->addChild(StaticBatches::Chunks::create());
             auto distant = Render::OcclusionScene::create();
-            if (mRenderModes[Render_Terrain] && !Misc::isSwitchedOff("terrain"))
+            if (mRenderModes[Render_Terrain])
                 distant->addChild(Mask_Terrain, mTerrainView->node());
             if (sObjectPaging)
                 distant->addChild(Mask_Static, sObjectPaging->mergedObjects());
@@ -943,26 +942,17 @@ namespace MWRender
             mSceneRoot->addChild(mDebugView->node());
             return;
         }
-        if (!Misc::isSwitchedOff("player"))
-        {
-            mSceneRoot->addChild(mPlayerGroup);
-            mWaterScene->addChild(vsg::MASK_ALL, mPlayerGroup);
-        }
-        if (!Misc::isSwitchedOff("objects"))
-        {
-            mSceneRoot->addChild(mScene->getObjects());
-            mWaterScene->addChild(vsg::MASK_ALL, mScene->getObjects());
-        }
+        mSceneRoot->addChild(mPlayerGroup);
+        mWaterScene->addChild(vsg::MASK_ALL, mPlayerGroup);
+        mSceneRoot->addChild(mScene->getObjects());
+        mWaterScene->addChild(vsg::MASK_ALL, mScene->getObjects());
         if (sObjectPaging)
         {
             mSceneRoot->addChild(sObjectPaging->separateObjects());
             mWaterScene->addChild(Mask_Static, sObjectPaging->separateObjects());
         }
-        if (!Misc::isSwitchedOff("actors"))
-        {
-            mSceneRoot->addChild(mScene->getActors());
-            mWaterScene->addChild(vsg::MASK_ALL, mScene->getActors());
-        }
+        mSceneRoot->addChild(mScene->getActors());
+        mWaterScene->addChild(vsg::MASK_ALL, mScene->getActors());
         mSceneRoot->addChild(mProjectiles->node());
         mSceneRoot->addChild(mEffects->node());
         mWaterScene->addChild(Mask_Effect, mProjectiles->node());
@@ -974,7 +964,7 @@ namespace MWRender
         }
         mSceneRoot->addChild(mDebugView->node());
         // Water comes after everything opaque: without refraction it is transparent and doesn't write depth
-        if (mRenderModes[Render_Water] && !Misc::isSwitchedOff("water"))
+        if (mRenderModes[Render_Water])
             mSceneRoot->addChild(mWater->node());
     }
 

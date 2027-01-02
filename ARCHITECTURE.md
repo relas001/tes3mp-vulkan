@@ -146,7 +146,7 @@ Testing
 
 * `TES3MP_VALIDATE=1` turns on the Vulkan validation layers. Their messages are in the log.
 * Set `multithreaded rendering = false` in the section `[Video]`. If a problem is gone then, the scene was probably changed while it was being recorded.
-* F3 shows where the time of a frame goes. The other environment variables in the [README](README.md) help to find the part of the picture that causes a problem.
+* F3 shows where the time of a frame goes. The other environment variables in the [README](README.md) help to find the technique that causes a problem.
 * Compare the picture with the original client.
 * Play together with somebody who uses the original client. Both have to see the same movements, so changes in the mechanics or the physics must not change any result, not even a little.
 
