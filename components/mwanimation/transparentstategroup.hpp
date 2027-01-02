@@ -1,10 +1,13 @@
 #ifndef VSGOPENMW_MWANIMATION_TRANSPARENTSTATEGROUP_H
 #define VSGOPENMW_MWANIMATION_TRANSPARENTSTATEGROUP_H
 
+#include <optional>
+
 #include <vsg/app/RecordTraversal.h>
 #include <vsg/nodes/StateGroup.h>
 #include <vsg/vk/State.h>
 
+#include <components/pipeline/transparentbin.hpp>
 #include <components/vsgutil/nestedbin.hpp>
 #include <components/vsgutil/projection.hpp>
 #include <components/vsgutil/transparentrecording.hpp>
@@ -28,6 +31,9 @@ namespace MWAnim
 
         // It is sorted by this height above its origin
         double middle = 0.0;
+
+        // More than half transparent. The effects must not see it, or fog would draw the outline of somebody invisible.
+        bool seeThrough = false;
 
         void accept(vsg::RecordTraversal& record) const override
         {
@@ -73,6 +79,11 @@ namespace MWAnim
             const TransparentStateGroup* const group;
             void accept(vsg::RecordTraversal& record) const override
             {
+                const auto* outer = dynamic_cast<const Pipeline::TransparentBin*>(
+                    record.bins[group->bin - record.minimumBinNumber].get());
+                std::optional<vsgUtil::SoftPartRecording> withoutDepth;
+                if (group->seeThrough && outer && outer->separateSoftParts)
+                    withoutDepth.emplace(*record.getState());
                 vsgUtil::NestedBin nested(record, group->bin);
                 group->recordTransparent(record);
             }

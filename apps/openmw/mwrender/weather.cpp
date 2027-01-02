@@ -691,6 +691,12 @@ namespace MWRender
         mSun->enabled = false;
     }
 
+    float Sky::getSunDisc()
+    {
+        // A bit more than the disc in the texture of the game
+        return mSun->enabled ? std::cos(vsg::radians(4.5f)) : 2.f;
+    }
+
     void Sky::setStormParticleDirection(const osg::Vec3f& direction)
     {
         mStormParticleDirection = direction;

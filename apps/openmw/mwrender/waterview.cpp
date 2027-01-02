@@ -397,7 +397,7 @@ namespace MWRender
         data.lightViewPos.a = mainScene.lightViewPos.a;
         data.resolution = vsg::vec2(static_cast<float>(mSize), static_cast<float>(mSize));
         data.lodBias = 0.f;
-        data.minAlpha = 0.f;
+        data.solidAlpha = 0.f;
         data.reflections = 0.f;
         // There are no shadows in the reflection, as in 0.47. The refraction only has them if its scale is 1.
         if (mKind == Kind::Reflection || refractionScale != 1.f)

@@ -1,11 +1,18 @@
 #ifndef VSGOPENMW_PIPELINE_GRAPHICS_H
 #define VSGOPENMW_PIPELINE_GRAPHICS_H
 
+#include <atomic>
+
 #include <vsg/state/GraphicsPipeline.h>
 
 #include <components/vsgutil/cache.hpp>
 
 #include "options.hpp"
+
+namespace vsgUtil
+{
+    class CompileContext;
+}
 
 namespace Pipeline
 {
@@ -35,7 +42,11 @@ namespace Pipeline
         // are not compiled here.
         vsg::ref_ptr<vsg::BindGraphicsPipeline> createTransparentVariant() const;
 
+        // Draws what BlendedPart::Solid leaves out, see TransparentBin. Only these pipelines have one.
+        vsg::ref_ptr<vsg::BindGraphicsPipeline> softPart;
+
         void record(vsg::CommandBuffer& commandBuffer) const override;
+        void compile(vsg::Context& context) override;
 
         // The variant changes later, so it must not be part of the key in vsg::SharedObjects
         int compare(const vsg::Object& rhs) const override { return vsg::BindGraphicsPipeline::compare(rhs); }
@@ -53,6 +64,7 @@ namespace Pipeline
         vsgUtil::RefCache<VertexStageOptions, vsg::ShaderStage> mVertexStageCache;
         vsgUtil::RefCache<FragmentStageOptions, vsg::ShaderStage> mFragmentStageCache;
         vsg::ref_ptr<vsg::PipelineLayout> mLayout;
+        mutable std::atomic_bool mCompilesSoftParts{ false };
     public:
         Graphics(vsg::ref_ptr<const vsg::Options> readShaderOptions);
         ~Graphics();
@@ -65,6 +77,11 @@ namespace Pipeline
         {
             return mPipelineCache.getOrCreate(key, *this);
         }
+
+        // Only needed with effects. Compiles the soft parts of everything that is loaded already, and from now on they are
+        // compiled together with the other pipelines. Returns false if it fails.
+        bool compileSoftParts(const vsgUtil::CompileContext& compileContext) const;
+        bool compilesSoftParts() const { return mCompilesSoftParts; }
 
         // All pipelines that were created so far
         template <class Function>

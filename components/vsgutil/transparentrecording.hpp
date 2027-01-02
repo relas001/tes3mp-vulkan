@@ -33,6 +33,42 @@ namespace vsgUtil
         vsg::State& mState;
         bool mPrevious;
     };
+
+    // While this object exists, blended objects that write depth only draw their soft part, and everything that is more
+    // than half transparent is drawn without depth. See Pipeline::TransparentBin.
+    class SoftPartRecording
+    {
+    public:
+        explicit SoftPartRecording(vsg::State& state)
+            : mState(state)
+            , mPrevious(sActive)
+        {
+            sActive = true;
+            bindPipelineAgain();
+        }
+        ~SoftPartRecording()
+        {
+            sActive = mPrevious;
+            bindPipelineAgain();
+        }
+        SoftPartRecording(const SoftPartRecording&) = delete;
+        SoftPartRecording& operator=(const SoftPartRecording&) = delete;
+
+        static bool active() { return sActive; }
+
+    private:
+        static inline thread_local bool sActive = false;
+        vsg::State& mState;
+        bool mPrevious;
+
+        // The same command binds another pipeline now. The descriptor sets stay the same.
+        void bindPipelineAgain()
+        {
+            constexpr size_t pipelineSlot = 0;
+            mState.stateStacks[pipelineSlot].dirty();
+            mState.dirty = true;
+        }
+    };
 }
 
 #endif

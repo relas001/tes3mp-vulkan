@@ -15,8 +15,9 @@ layout(constant_id=21) const bool adjustCoverage=false;
 layout(constant_id=22) const int depthPass=0;
 // see Pipeline::Options
 layout(constant_id=23) const bool opaqueAlpha=false;
-// blended and writes depth
-layout(constant_id=24) const bool blendedDepth=false;
+// The part of a blended object that is drawn, see Pipeline::BlendedPart. 0: has no parts, 1: both at once, 2: the solid
+// one with depth, 3: the soft one without depth.
+layout(constant_id=24) const int blendedPart=0;
 layout(constant_id=START_UVSET_CONSTANTS+DIFFUSE_UNIT) const int diffuseUV=0;
 layout(constant_id=START_UVSET_CONSTANTS+DARK_UNIT) const int darkUV=0;
 layout(constant_id=START_UVSET_CONSTANTS+DETAIL_UNIT) const int detailUV=0;
@@ -174,9 +175,9 @@ void main()
     outColor.xyz *= texture(detailMap, frag_in.texCoord[detailUV], scene.lodBias).xyz * 2;
 #endif
 
-#ifdef MATERIAL
     // The alpha of the material counts as well
     float alpha = outColor.a * (transparentObject ? object.alpha : getDiffuse(vertexColor).a);
+#ifdef MATERIAL
 #if defined(ALPHA_TO_COVERAGE) && !defined(PARTICLE)
     int sampleMask = -1;
     if (transparentObject)
@@ -197,6 +198,31 @@ void main()
         discard;
 #endif
 #endif
+
+    // The effects see the depth, and the sky behind the soft edge of a leaf must not belong to the tree
+    if (blendedPart != 0 && !opaqueAlpha && scene.solidAlpha > 0.0)
+    {
+#ifdef PARTICLE
+        alpha *= object.alpha;
+#endif
+        // Only in front of the sun everything has a depth, because its glow depends on how much of it is hidden
+        bool hidesSun = dot(normalize(frag_in.viewPos), scene.lightViewPos.xyz) > scene.sunDisc;
+        if (blendedPart == 3)
+        {
+            if (!transparentObject && (hidesSun || alpha >= scene.solidAlpha))
+                discard;
+        }
+        else if (!hidesSun)
+        {
+            float limit = scene.solidAlpha;
+            // These are drawn only once, so they just lose what is hard to see. Without an alpha test, the empty
+            // corners of the leaves would have a depth too.
+            if (blendedPart == 1 || transparentObject)
+                limit *= 0.2 * (transparentObject ? object.alpha : 1.0);
+            if (alpha < limit)
+                discard;
+        }
+    }
 
 #ifdef DECAL_MAP
     vec4 decalTex = texture(decalMap, frag_in.texCoord[decalUV], scene.lodBias);
@@ -299,11 +325,6 @@ void main()
     outColor.xyz = applyFog(outColor.xyz, fogDepth(frag_in.viewPos));
     if (opaqueAlpha)
         outColor.a = 1.0;
-
-    // Many leaves are blended without an alpha test, so their empty corners have a depth too. The effects would leave
-    // them out when they draw clouds or fog behind the tree.
-    if (blendedDepth && outColor.a < scene.minAlpha * (transparentObject ? object.alpha : 1.0))
-        discard;
 
 #ifdef DEBUG_SHADOW
     outColor = debugShadow(outColor);

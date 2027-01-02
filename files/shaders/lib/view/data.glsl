@@ -38,6 +38,9 @@ struct Scene
     float lodBias;
     // Where the shadows of the sun end, 0 = never
     float shadowDistance;
-    // Only with post processing effects, 0 = off. See the end of default/main.frag.
-    float minAlpha;
+    // Blended objects count as solid from this alpha on. Only with post processing effects, 0 = off. See the end of
+    // default/main.frag.
+    float solidAlpha;
+    // Cosine of the angle around the middle of the sun that its disc covers, above 1 without a sun
+    float sunDisc;
 };

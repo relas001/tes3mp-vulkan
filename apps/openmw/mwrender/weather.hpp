@@ -104,6 +104,8 @@ namespace MWRender
         float getBaseWindSpeed() const { return mBaseWindSpeed; }
         vsg::vec4 getSkyColor() const { return mSkyColor; }
         float getLightSize() const { return mLightSize; }
+        // Cosine of the angle that the disc of the sun covers, above 1 if the sun is not in the sky
+        float getSunDisc();
 
         // Rain, snow and storms. Their node is in world space, so it's added to the scene next to the sky.
         void createPrecipitation(const MWAnim::Context& ctx, const Pipeline::Builder& builder);

@@ -21,7 +21,8 @@ namespace View
         v.clipRadius = 0;
         v.lodBias = 0;
         v.shadowDistance = 0;
-        v.minAlpha = 0;
+        v.solidAlpha = 0;
+        v.sunDisc = 2;
     }
 
     void Scene::setLightPosition(const vsg::vec3& pos, const vsg::mat4& invView)

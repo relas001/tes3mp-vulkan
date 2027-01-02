@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 
+#include <vsg/commands/Command.h>
 #include <vsg/state/ColorBlendState.h>
 #include <vsg/state/DepthStencilState.h>
 #include <vsg/state/InputAssemblyState.h>
@@ -11,6 +12,7 @@
 #include <vsg/state/VertexInputState.h>
 
 #include <components/settings/settings.hpp>
+#include <components/vsgutil/compilecontext.hpp>
 #include <components/vsgutil/readshader.hpp>
 #include <components/vsgutil/transparentrecording.hpp>
 
@@ -26,7 +28,7 @@ namespace Pipeline
         constexpr uint32_t sCoverageSamplesConstant = 20;
         constexpr uint32_t sAdjustCoverageConstant = 21;
         constexpr uint32_t sOpaqueAlphaConstant = 23;
-        constexpr uint32_t sBlendedDepthConstant = 24;
+        constexpr uint32_t sBlendedPartConstant = 24;
 
         bool defaultShader(const Options& key)
         {
@@ -80,6 +82,40 @@ namespace Pipeline
                 || (defaultShader(key) && key.shader.hasMode(Mode::NORMAL) && !key.shader.hasMode(Mode::PARTICLE));
             return surface && key.depthWrite && key.colorWrite;
         }
+
+        // The constant blendedPart of the shader
+        int blendedPart(const Options& key)
+        {
+            if (!key.blend || !defaultShader(key))
+                return 0;
+            if (key.blendedPart != BlendedPart::Both)
+                return 1 + static_cast<int>(key.blendedPart);
+            // Nobody can see the parts with a low alpha, but only with this blend function
+            return key.depthWrite && key.srcBlendFactor == VK_BLEND_FACTOR_SRC_ALPHA ? 1 : 0;
+        }
+
+        class CompileSoftParts : public vsg::Inherit<vsg::Command, CompileSoftParts>
+        {
+        public:
+            explicit CompileSoftParts(const Graphics& graphics)
+                : mGraphics(graphics)
+            {
+            }
+            void compile(vsg::Context& context) override
+            {
+                std::vector<vsg::ref_ptr<vsg::BindGraphicsPipeline>> softParts;
+                mGraphics.forEach([&softParts](const vsg::ref_ptr<vsg::BindGraphicsPipeline>& bind) {
+                    if (const auto* own = dynamic_cast<const BindGraphicsPipeline*>(bind.get()); own && own->softPart)
+                        softParts.push_back(own->softPart);
+                });
+                for (const auto& bind : softParts)
+                    bind->compile(context);
+            }
+            void record(vsg::CommandBuffer&) const override {}
+
+        private:
+            const Graphics& mGraphics;
+        };
     }
 
     std::string getDefine(Mode mode)
@@ -238,8 +274,8 @@ namespace Pipeline
             fragmentSpecConstants.emplace(sAdjustCoverageConstant, vsg::Value<VkBool32>::create(VK_TRUE));
         if (key.opaqueAlpha && !key.blend)
             fragmentSpecConstants.emplace(sOpaqueAlphaConstant, vsg::Value<VkBool32>::create(VK_TRUE));
-        if (key.blend && key.depthWrite && key.srcBlendFactor == VK_BLEND_FACTOR_SRC_ALPHA && defaultShader(key))
-            fragmentSpecConstants.emplace(sBlendedDepthConstant, vsg::Value<VkBool32>::create(VK_TRUE));
+        if (const int part = blendedPart(key); part != 0)
+            fragmentSpecConstants.emplace(sBlendedPartConstant, vsg::intValue::create(part));
         if (writesNormals(key))
             fragmentSpecConstants.emplace(sWriteNormalsConstant, vsg::Value<VkBool32>::create(VK_FALSE));
         for (auto [binding, uvSet] : key.nonStandardUvSets)
@@ -342,7 +378,22 @@ namespace Pipeline
             vsg::InputAssemblyState::create(key.primitiveTopology), rasterState,
             vsg::ColorBlendState::create(colorBlendAttachments), vsg::MultisampleState::create(), depthStencilState };
 
-        return Pipeline::BindGraphicsPipeline::create(createWorldPipeline(mLayout, shaders, pipelineStates), key, this);
+        auto bind = Pipeline::BindGraphicsPipeline::create(createWorldPipeline(mLayout, shaders, pipelineStates), key, this);
+        if (key.blendedPart == BlendedPart::Solid)
+        {
+            Options softKey = key;
+            softKey.blendedPart = BlendedPart::Soft;
+            softKey.depthWrite = false;
+            bind->softPart = getOrCreate(softKey);
+        }
+        return bind;
+    }
+
+    bool Graphics::compileSoftParts(const vsgUtil::CompileContext& compileContext) const
+    {
+        // Before the list of the existing ones is made, so that nothing is missed that another thread loads meanwhile
+        mCompilesSoftParts = true;
+        return compileContext.compile(CompileSoftParts::create(*this));
     }
 
     vsg::ref_ptr<vsg::BindGraphicsPipeline> BindGraphicsPipeline::createTransparentVariant() const
@@ -354,13 +405,24 @@ namespace Pipeline
         key.dstBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         key.colorMode = 0;
         key.materialMode = MaterialMode::Morrowind;
+        // The soft part is for actors that are more than half transparent, see MWAnim::TransparentStateGroup
+        key.blendedPart = key.depthWrite ? BlendedPart::Solid : BlendedPart::Both;
         return graphics->getOrCreate(key);
+    }
+
+    void BindGraphicsPipeline::compile(vsg::Context& context)
+    {
+        vsg::BindGraphicsPipeline::compile(context);
+        if (softPart && graphics->compilesSoftParts())
+            softPart->compile(context);
     }
 
     void BindGraphicsPipeline::record(vsg::CommandBuffer& commandBuffer) const
     {
         if (transparentVariant && vsgUtil::TransparentRecording::active())
             transparentVariant->record(commandBuffer);
+        else if (softPart && vsgUtil::SoftPartRecording::active())
+            softPart->record(commandBuffer);
         else
             vsg::BindGraphicsPipeline::record(commandBuffer);
     }

@@ -1287,6 +1287,11 @@ void main()
         return vsg::Group::create();
     }
 
+    bool PostProcessor::hasEffects() const
+    {
+        return mChain && !mChain->empty();
+    }
+
     bool PostProcessor::effectsActive() const
     {
         return mChain && mChain->active();

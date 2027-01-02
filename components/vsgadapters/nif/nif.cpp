@@ -1448,6 +1448,9 @@ namespace vsgAdapters
                 mOverride->pipelineOptions(options);
             if (auto mat = getMaterialDescriptor())
                 addModeDescriptor(mat, Pipeline::Mode::MATERIAL);
+            // See Pipeline::TransparentBin
+            options.blendedPart = options.blend && options.depthWrite && options.depthSorted ? Pipeline::BlendedPart::Solid
+                                                                                            : Pipeline::BlendedPart::Both;
             auto bindGraphicsPipeline = mBuilder.graphics->getOrCreate(options);
             vsg::ref_ptr<vsg::PipelineLayout> layout = bindGraphicsPipeline->pipeline->layout;
             vsg::ref_ptr<vsg::StateCommand> descriptorState;

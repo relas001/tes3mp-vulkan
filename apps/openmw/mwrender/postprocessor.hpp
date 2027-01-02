@@ -135,6 +135,9 @@ namespace MWRender
         // Every frame before it gets recorded
         void update(const PostFrameData& data);
 
+        // There are effects, but not every effect is active everywhere
+        bool hasEffects() const;
+
         // At least one effect changes the image at the moment
         bool effectsActive() const;
 

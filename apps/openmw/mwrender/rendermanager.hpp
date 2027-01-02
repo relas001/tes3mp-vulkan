@@ -69,6 +69,10 @@ namespace vsgUtil
     class PublishedSwitch;
     struct Operation;
 }
+namespace Pipeline
+{
+    class TransparentBin;
+}
 namespace View
 {
     class CollectLights;
@@ -366,6 +370,13 @@ namespace MWRender
         void copyRecordCamera();
         vsg::ref_ptr<vsgUtil::FieldOfView> mFirstPersonFieldOfView;
         vsg::ref_ptr<vsgUtil::ProjectionBin> mFirstPersonBin;
+
+        // The blended objects of the world and of the first person model
+        vsg::ref_ptr<Pipeline::TransparentBin> mTransparentBin;
+        vsg::ref_ptr<Pipeline::TransparentBin> mFirstPersonTransparentBin;
+        bool mSoftPartsCompiled = false;
+        void compileSoftParts();
+        float updateSoftParts();
 
         vsg::ref_ptr<vsg::RenderGraph> mRenderGraph;
         vsg::ref_ptr<vsg::RenderGraph> mGuiRenderGraph;

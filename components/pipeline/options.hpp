@@ -36,6 +36,16 @@ namespace Pipeline
     };
 
     /*
+     * While effects are active, blended objects that write depth are drawn in two parts, see TransparentBin.
+     */
+    enum class BlendedPart : uint32_t
+    {
+        Both, // at once, for objects that aren't sorted
+        Solid,
+        Soft
+    };
+
+    /*
      * Configures graphics pipeline.
      */
     struct Options
@@ -61,6 +71,7 @@ namespace Pipeline
         uint32_t colorMode = 0;
         // Opaque materials write an alpha of 1, whatever their texture says. For pictures in the interface.
         bool opaqueAlpha = false;
+        BlendedPart blendedPart = BlendedPart::Both;
 
         /*auto*/ std::strong_ordering operator<=>(const Options&) const = default;
     };

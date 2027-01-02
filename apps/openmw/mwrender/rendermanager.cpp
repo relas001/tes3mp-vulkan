@@ -46,6 +46,7 @@
 #include <components/mwanimation/object.hpp>
 #include <components/pipeline/builder.hpp>
 #include <components/pipeline/sets.hpp>
+#include <components/pipeline/transparentbin.hpp>
 #include <components/render/condition.hpp>
 #include <components/render/download.hpp>
 #include <components/render/engine.hpp>
@@ -581,7 +582,9 @@ namespace MWRender
         mView = vsgUtil::createSharedView(mSceneCamera, viewRoot);
         mView->viewDependentState = collectLights;
         mView->mask = ~Mask_GUI;
-        mView->bins.push_back(vsg::Bin::create(Bin_DepthSorted, vsg::Bin::DESCENDING));
+        mTransparentBin = Pipeline::TransparentBin::create(Bin_DepthSorted, vsg::Bin::DESCENDING);
+        mFirstPersonTransparentBin = Pipeline::TransparentBin::create(Bin_DepthSorted, vsg::Bin::DESCENDING);
+        mView->bins.push_back(mTransparentBin);
 
         mScreenshotSwitch = vsgUtil::PublishedSwitch::create();
 
@@ -771,6 +774,7 @@ namespace MWRender
         {
             mNormalsView = std::make_unique<NormalsView>(mView, mCompileContext);
             updateNormals();
+            compileSoftParts();
             sPostProcessor->compileOutput(*mRenderGraph->window);
         }
 
@@ -1030,6 +1034,29 @@ namespace MWRender
             toggleRenderMode(Render_Wireframe);
     }
 
+    // Only needed if there are effects, see Pipeline::TransparentBin. Nothing else may be compiled meanwhile.
+    void RenderManager::compileSoftParts()
+    {
+        if (mSoftPartsCompiled || !sPostProcessor->hasEffects())
+            return;
+        mSoftPartsCompiled = mResourceSystem->builder->graphics->compileSoftParts(*mCompileContext);
+        if (!mSoftPartsCompiled)
+            Log(Debug::Error) << "Error: failed to compile the pipelines for soft edges, effects will draw outlines around leaves";
+    }
+
+    // Returns the alpha from which on blended objects are solid for the effects, 0 without effects
+    float RenderManager::updateSoftParts()
+    {
+        const bool separate = mSoftPartsCompiled && sPostProcessor && sPostProcessor->effectsActive();
+        if (separate != mTransparentBin->separateSoftParts)
+        {
+            vsgUtil::beforeSceneChange("soft edges");
+            mTransparentBin->separateSoftParts = separate;
+            mFirstPersonTransparentBin->separateSoftParts = separate;
+        }
+        return separate ? 0.499f : 0.f; // the same limit as in OpenMW
+    }
+
     bool RenderManager::toggleRenderMode(RenderMode mode)
     {
         switch (mode)
@@ -1271,7 +1298,8 @@ namespace MWRender
         sceneData.resolution = { vp.width, vp.height };
         // The textures keep the detail for the size of the window
         sceneData.lodBias = sPostProcessor ? std::log2(sPostProcessor->renderScale()) : 0.f;
-        sceneData.minAlpha = sPostProcessor && sPostProcessor->effectsActive() ? 0.1f : 0.f;
+        sceneData.solidAlpha = updateSoftParts();
+        sceneData.sunDisc = mRenderModes[Render_Sky] ? mSky->getSunDisc() : 2.f;
         mShadow->update(*mRecordViewMatrix, sceneData, mLightPosition, !sShadowExterior);
 
         if (mWaterPasses[0]->children[0].mask != vsg::MASK_OFF)
@@ -1448,6 +1476,7 @@ namespace MWRender
                 sPostChainReload = false;
                 sPostProcessor->reloadChain();
                 updateNormals();
+                compileSoftParts();
                 sPostProcessor->compileOutput(*mRenderGraph->window);
                 const bool effectShadows = mShadow->shadow && !mShadow->surfaceShadows() && sPostProcessor->shadowWanted();
                 if (mShadow->shadow && !mShadow->surfaceShadows() && effectShadows != sShadowForEffects)
@@ -2515,7 +2544,7 @@ namespace MWRender
                 mFirstPersonFieldOfView = fov;
                 mFirstPersonBin = vsgUtil::ProjectionBin::create(Bin_FirstPerson, vsg::Bin::NO_SORT);
                 mFirstPersonBin->projection = fov;
-                mFirstPersonBin->transparentBin = vsg::Bin::create(Bin_DepthSorted, vsg::Bin::DESCENDING);
+                mFirstPersonBin->transparentBin = mFirstPersonTransparentBin;
                 mFirstPersonBin->transparentBinNumber = Bin_DepthSorted;
                 // Before the sun glare, and before the compute bin, which has to be the last one
                 auto sunGlare = std::find_if(mView->bins.begin(), mView->bins.end(),

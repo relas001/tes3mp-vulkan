@@ -147,6 +147,12 @@ namespace MWRender
         UpdateObjectData visitor;
         visitor.alpha = alpha;
 
+        if (transparentGroup && transparentGroup->seeThrough != (alpha < 0.5f))
+        {
+            vsgUtil::beforeSceneChange("see-through object");
+            transparentGroup->seeThrough = alpha < 0.5f;
+        }
+
         if (alpha == 1)
         {
             if (transparentGroup && transparentGroup->bin >= 0)

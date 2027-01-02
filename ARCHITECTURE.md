@@ -123,6 +123,7 @@ Models are drawn with `default/main.vert` and `default/main.frag`. Terrain, wate
 * The depth is reversed, 1 is near and 0 is far.
 * Effects (`.omwfx`) are written for OpenGL, where images start at the bottom. `postchain` gives them the picture, the depth and the normals upside down and turns the result back. As in OpenMW, they only get colors from 0 to 1. What is brighter with HDR is added again at the end.
 * Some effects need the normals of the surfaces (`pass_normals`). The world is then drawn into two images, see `lib/view/normals.glsl`. This takes a second version of every pipeline of the world. `NormalsView` compiles them when such an effect is turned on, so pipelines that draw into the pass of the world have to be created with `Pipeline::createWorldPipeline()`.
+* While effects are active, blended objects that write depth, such as leaves, are drawn in two parts by `Pipeline::TransparentBin`. Only the solid part writes depth. Otherwise the effects would take the sky behind the soft edge of a leaf for a part of the tree.
 * Like in Morrowind, light is calculated with the colors as they are in the textures. There is no conversion to linear colors.
 
 What is left of the old renderer
