@@ -745,7 +745,8 @@ namespace MWGui
         else if (scrollbar)
         {
             mHistory->setSize(MyGUI::IntSize(mHistory->getWidth(), book->getSize().second));
-            size_t range = book->getSize().second - viewHeight;
+            // The scroll bar divides by the range minus one
+            size_t range = std::max<size_t>(book->getSize().second - viewHeight, 2);
             mScrollBar->setScrollRange(range);
             mScrollBar->setScrollPosition(range-1);
             mScrollBar->setTrackSize(static_cast<int>(viewHeight / static_cast<float>(book->getSize().second) * mScrollBar->getLineSize()));

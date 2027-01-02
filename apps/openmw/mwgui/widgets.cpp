@@ -387,7 +387,13 @@ namespace MWGui
             const ESM::MagicEffect *magicEffect =
                 store.get<ESM::MagicEffect>().search(mEffectParams.mEffectID);
 
-            assert(magicEffect);
+            if (!magicEffect)
+            {
+                mTextWidget->setCaption("");
+                mImageWidget->setImageTexture("");
+                mRequestedWidth = 0;
+                return;
+            }
 
             std::string pt =  MWBase::Environment::get().getWindowManager()->getGameSettingString("spoint", "");
             std::string pts =  MWBase::Environment::get().getWindowManager()->getGameSettingString("spoints", "");
