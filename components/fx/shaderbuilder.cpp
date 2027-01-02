@@ -390,7 +390,10 @@ void main()
             if (version < 430)
                 extensions += "#extension GL_ARB_shader_storage_buffer_object : enable\n";
             if (version < 420)
+            {
                 extensions += "#extension GL_ARB_shader_image_load_store : enable\n";
+                extensions += "#extension GL_ARB_shading_language_420pack : enable\n"; // int a[2] = { 1, 2 };
+            }
             replaceAll(header, "@version", std::to_string(version));
             replaceAll(header, "@extensions", extensions);
             replaceAll(header, "@lightAttenuation", lightAttenuationGLSL(options.lightAttenuation));
