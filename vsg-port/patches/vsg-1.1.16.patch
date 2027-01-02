@@ -85,7 +85,15 @@ diff --git a/include/vsg/core/IntrusiveAllocator.h b/include/vsg/core/IntrusiveA
  #include <list>
  #include <string>
  #include <vector>
-@@ -169,7 +170,9 @@ namespace vsg
+@@ -126,6 +127,7 @@ namespace vsg
+             size_t blockAlignment = 16;
+             size_t blockSize = 0;
+             size_t maximumAllocationSize = 0;
++            size_t largestFreeSlot = 0; // no free slot has more space than this
+             Element::Index elementAlignment = 1;
+             Element::Index firstSlot = 1;
+             Element::Index capacity = 0;
+@@ -169,7 +171,9 @@ namespace vsg
  
              static inline size_t computeMaxiumAllocationSize(size_t blockSize, size_t alignment)
              {
@@ -1130,6 +1138,67 @@ diff --git a/src/vsg/core/IntrusiveAllocator.cpp b/src/vsg/core/IntrusiveAllocat
      firstSlot = static_cast<Element::Index>(((1 + elementAlignment) / elementAlignment) * elementAlignment - 1);
  
      Element::Index max_slot_size = (1 << 15);
+@@ -62,6 +63,7 @@ IntrusiveAllocator::MemoryBlock::MemoryBlock(const std::string& in_name, size_t
+     freeList.count = 0;
+     freeList.head = firstSlot;
+     maximumAllocationSize = computeMaxiumAllocationSize(blockSize, alignment);
++    largestFreeSlot = maximumAllocationSize;
+ 
+     // mark the first element as 0.
+     memory[0].index = 0;
+@@ -121,6 +123,10 @@ void* IntrusiveAllocator::MemoryBlock::allocate(std::size_t size)
+     // check if maximumAllocationSize is big enough
+     if (size > maximumAllocationSize) return nullptr;
+ 
++    // searching blocks without a slot of this size takes long when there are many, and the other threads wait for it
++    if (size > largestFreeSlot) return nullptr;
++    size_t largestVisitedSlot = 0;
++
+     const size_t minimumNumElementsInSlot = 3;
+ 
+     for (auto& freeList : freeLists)
+@@ -238,6 +244,7 @@ void* IntrusiveAllocator::MemoryBlock::allocate(std::size_t size)
+                 return &memory[freePosition + 1];
+             }
+ 
++            largestVisitedSlot = std::max(largestVisitedSlot, slotSize);
+             freePosition = nextFreePosition;
+         }
+     }
+@@ -246,6 +253,7 @@ void* IntrusiveAllocator::MemoryBlock::allocate(std::size_t size)
+     std::cout << "IntrusiveAllocator::MemoryBlock::allocator(" << size << ") " << this << " No space found" << std::endl;
+ #endif
+ 
++    largestFreeSlot = largestVisitedSlot;
+     return nullptr;
+ }
+ 
+@@ -344,6 +352,12 @@ bool IntrusiveAllocator::MemoryBlock::deallocate(void* ptr, std::size_t /*size*/
+             }
+         }
+ 
++        // C is merged with P and N at most
++        size_t mergedSize = slot.next;
++        if (P != 0 && memory[P].status != 0) mergedSize += memory[P].next;
++        if (N != 0 && memory[N].status != 0) mergedSize += memory[N].next;
++        largestFreeSlot = std::max(largestFreeSlot, (std::min(mergedSize, maxSize) - 1) * sizeof(Element));
++
+         // 3 way merge of P, C and C
+         auto mergePCN = [&]() -> void {
+ #if DEBUG_ALLOCATOR
+@@ -645,6 +659,12 @@ bool IntrusiveAllocator::MemoryBlock::validate() const
+ 
+             inFreeList.insert(freePosition);
+ 
++            if ((static_cast<size_t>(slot.next) - 1) * sizeof(Element) > largestFreeSlot)
++            {
++                std::cerr << "IntrusiveAllocator::MemoryBlock::validate() " << this << " validation failed, slot is larger than largestFreeSlot = " << largestFreeSlot << ", freePosition = " << freePosition << ", slot = {" << slot.previous << ", " << slot.next << ", " << static_cast<uint8_t>(slot.status) << "}" << std::endl;
++                return false;
++            }
++
+             if (slot.status != 1)
+             {
+                 std::cerr << "IntrusiveAllocator::MemoryBlock::validate() " << this << " validation failed, non available slot in freeList, freePosition = " << freePosition << ", slot = {" << slot.previous << ", " << slot.next << ", " << static_cast<uint8_t>(slot.status) << "}" << std::endl;
 diff --git a/src/vsg/core/Object.cpp b/src/vsg/core/Object.cpp
 --- a/src/vsg/core/Object.cpp
 +++ b/src/vsg/core/Object.cpp
