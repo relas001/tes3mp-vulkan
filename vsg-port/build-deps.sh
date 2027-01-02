@@ -62,7 +62,8 @@ build_vsgxchange() {
 }
 
 build_bullet() {
-  fetch bullet-double https://github.com/bulletphysics/bullet3.git 3.25
+  # Version 3.25. It has moved, the old address leads to version 4 now.
+  fetch bullet-double https://github.com/bulletphysics/bullet3-legacy.git 2c204c49e56ed15ec5fcfa71d199ab6d6570b3f5
   make_library bullet-double -DUSE_DOUBLE_PRECISION=ON -DBUILD_SHARED_LIBS=OFF \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBULLET2_MULTITHREADING=OFF -DINSTALL_LIBS=ON \
     -DBUILD_CPU_DEMOS=OFF -DBUILD_BULLET2_DEMOS=OFF -DBUILD_OPENGL3_DEMOS=OFF -DBUILD_EXTRAS=OFF \
