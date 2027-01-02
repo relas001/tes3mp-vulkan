@@ -77,7 +77,7 @@ Effects
 
 Put .omwfx files into a folder named `Shaders` in your Data Files, and textures that belong to them where their readme says. Then turn them on in the settings window, Video > Shaders. Effects are applied in the order in which you turn them on. Effects for OpenMW 0.48 should work. If one doesn't, the reason is in the log.
 
-Some effects draw the water themselves and ask you to change `compatibility/water.frag`. Here the file is `resources/shaders/water/main.frag`: add the line `outColor = vec4(0.0);` below the last line with `applyFog`. Turn on the water shader and turn off refraction in the settings window.
+An effect calculates every pixel of the picture anew, often more than once, so a few large ones can take ten times as long as the world itself. If the frame rate is too low, use fewer effects or a smaller render scale in Video > Detail: the picture is then drawn with fewer pixels and scaled up to the size of the window. With the environment variable `TES3MP_GPU_TIMING=1`, the log says how long each effect takes.
 
 What doesn't work yet
 ---------------------
