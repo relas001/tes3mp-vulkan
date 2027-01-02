@@ -517,6 +517,68 @@ void main()
                 code[binding->second] = resource->binding;
             }
         }
+
+        // A variable without a value is usually zero in OpenGL, and some effects rely on that. In Vulkan it can be
+        // anything, for example coloured dots all over the picture. So every variable gets a zero to begin with, and
+        // so does the colour of a pass. Only arrays don't get one, that can make a pass several times slower.
+        void zeroVariables(std::vector<uint32_t>& code, bool fragment)
+        {
+            enum Op
+            {
+                OpTypeVoid = 19,
+                OpTypeArray = 28,
+                OpTypeStruct = 30,
+                OpTypePointer = 32,
+                OpTypeFunction = 33,
+                OpConstantNull = 46,
+                OpVariable = 59
+            };
+            constexpr uint32_t sOutput = 3, sPrivate = 6, sFunction = 7; // storage classes
+            auto needsZero = [&code, fragment](size_t i) {
+                if (code[i] != ((4u << 16) | OpVariable))
+                    return false;
+                const uint32_t storage = code[i + 3];
+                return storage == sPrivate || storage == sFunction || (storage == sOutput && fragment);
+            };
+
+            std::map<uint32_t, uint32_t> targets; // from a pointer type to the type it points to
+            std::map<uint32_t, uint32_t> zeros; // from a type to its zero
+            std::set<uint32_t> arrays; // and structs with arrays
+            for (size_t i = 5; i < code.size() && (code[i] >> 16) != 0; i += code[i] >> 16)
+            {
+                const uint32_t size = code[i] >> 16, op = code[i] & 0xffff;
+                if (op == OpTypePointer)
+                    targets[code[i + 1]] = code[i + 3];
+                else if (op == OpTypeArray
+                    || (op == OpTypeStruct
+                        && std::any_of(code.begin() + i + 2, code.begin() + i + size,
+                            [&arrays](uint32_t member) { return arrays.count(member) != 0; })))
+                    arrays.insert(code[i + 1]);
+                else if (needsZero(i) && arrays.count(targets[code[i + 1]]) == 0)
+                    zeros.emplace(targets[code[i + 1]], 0);
+            }
+            for (auto& [type, zero] : zeros)
+                zero = code[3]++; // the first number that isn't used yet
+
+            std::vector<uint32_t> result(code.begin(), code.begin() + 5);
+            for (size_t i = 5; i < code.size() && (code[i] >> 16) != 0; i += code[i] >> 16)
+            {
+                const uint32_t size = code[i] >> 16, op = code[i] & 0xffff;
+                result.insert(result.end(), code.begin() + i, code.begin() + i + size);
+                if (needsZero(i))
+                {
+                    if (const auto zero = zeros.find(targets[code[i + 1]]); zero != zeros.end())
+                    {
+                        result[result.size() - size] += 1u << 16;
+                        result.push_back(zero->second);
+                    }
+                }
+                else if (op >= OpTypeVoid && op <= OpTypeFunction)
+                    if (const auto zero = zeros.find(code[i + 1]); zero != zeros.end())
+                        result.insert(result.end(), { (3u << 16) | OpConstantNull, zero->first, zero->second });
+            }
+            code = std::move(result);
+        }
     }
 
     PassSource buildPassSource(const Technique& technique, const Pass& pass, const BuildOptions& options)
@@ -651,6 +713,8 @@ void main()
         result.log += logger.getAllMessages();
         bindDeadResources(result.vertex, result.resources);
         bindDeadResources(result.fragment, result.resources);
+        zeroVariables(result.vertex, false);
+        zeroVariables(result.fragment, true);
 
         return result;
     }
